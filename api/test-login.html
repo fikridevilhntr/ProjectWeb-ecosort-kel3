@@ -1,0 +1,339 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ECOSORT Login API Tester</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 35px 15px;
+            background: #f1f5f9;
+            font-family: Arial, sans-serif;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 650px;
+            margin: auto;
+            background: white;
+            padding: 28px;
+            border-radius: 14px;
+            box-shadow: 0 5px 25px #00000012;
+        }
+
+        h1 {
+            color: #15803d;
+        }
+
+        .subtitle {
+            color: #64748b;
+        }
+
+        .method {
+            display: inline-block;
+            padding: 8px 12px;
+            background: #dcfce7;
+            color: #15803d;
+            border-radius: 6px;
+            font-weight: bold;
+        }
+
+        .endpoint {
+            background: #f1f5f9;
+            padding: 12px;
+            border-radius: 7px;
+            margin: 15px 0 22px;
+            font-size: 13px;
+        }
+
+        label {
+            display: block;
+            margin: 16px 0 7px;
+            font-weight: bold;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 7px;
+        }
+
+        button {
+            width: 100%;
+            padding: 13px;
+            margin-top: 22px;
+            border: none;
+            border-radius: 7px;
+            background: #15803d;
+            color: white;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: .6;
+        }
+
+        .response {
+            margin-top: 15px;
+            padding: 16px;
+            background: #0f172a;
+            color: #e2e8f0;
+            border-radius: 9px;
+            min-height: 100px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font-family: monospace;
+            font-size: 13px;
+        }
+
+        .status {
+            font-weight: bold;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>ECOSORT Login API Tester</h1>
+
+    <p class="subtitle">
+        Pengujian autentikasi menggunakan PHP Session dan MySQL
+    </p>
+
+    <span class="method">POST</span>
+
+    <div class="endpoint">
+        /ecosort/api/auth/login.php
+    </div>
+
+    <form id="loginForm">
+
+        <label>Email</label>
+        <input
+            type="email"
+            id="email"
+            placeholder="Masukkan email"
+            required
+        >
+
+        <label>Password</label>
+        <input
+            type="password"
+            id="password"
+            placeholder="Masukkan password"
+            required
+        >
+
+        <button type="submit" id="sendButton">
+            SEND LOGIN REQUEST
+        </button>
+
+    </form>
+    <button
+    type="button"
+    id="checkSessionButton"
+    style="background:#475569;"
+>
+    CHECK SESSION
+    </button>
+
+    <button
+    type="button"
+    id="logoutButton"
+    style="background:#dc2626;"
+>
+    LOGOUT
+    </button>
+
+    <h3>Response</h3>
+
+    <div id="status" class="status">
+        Belum ada request.
+    </div>
+
+    <div id="response" class="response">
+        Response API akan muncul di sini.
+    </div>
+
+</div>
+
+<script>
+
+const form = document.getElementById('loginForm');
+
+form.addEventListener('submit', async function(event) {
+
+    event.preventDefault();
+
+    const button = document.getElementById('sendButton');
+    const status = document.getElementById('status');
+    const responseBox = document.getElementById('response');
+
+    const body = {
+        email: document.getElementById('email').value,
+        password: document.getElementById('password').value
+    };
+
+    button.disabled = true;
+    button.textContent = 'SENDING REQUEST...';
+
+    status.textContent = 'Mengirim request login...';
+    responseBox.textContent = '';
+
+    try {
+
+        const result = await fetch('./auth/login.php', {
+            method: 'POST',
+
+            credentials: 'same-origin',
+
+            headers: {
+                'Content-Type': 'application/json'
+            },
+
+            body: JSON.stringify(body)
+        });
+
+        const text = await result.text();
+
+        let data;
+
+        try {
+            data = JSON.parse(text);
+        } catch {
+            throw new Error('Respons server bukan JSON: ' + text);
+        }
+
+        status.textContent = 'HTTP STATUS: ' + result.status;
+
+        responseBox.textContent =
+            JSON.stringify(data, null, 4);
+
+    } catch (error) {
+
+        status.textContent = 'REQUEST ERROR';
+        responseBox.textContent = error.message;
+
+    } finally {
+
+        button.disabled = false;
+        button.textContent = 'SEND LOGIN REQUEST';
+
+    }
+
+});
+
+
+// Pengujian PHP Session
+document.getElementById('checkSessionButton')
+.addEventListener('click', async function() {
+
+    const button = this;
+    const status = document.getElementById('status');
+    const responseBox = document.getElementById('response');
+
+    button.disabled = true;
+    button.textContent = 'CHECKING SESSION...';
+
+    status.textContent = 'Memeriksa session pengguna...';
+    responseBox.textContent = '';
+
+    try {
+
+        const result = await fetch(
+            './auth/check-session.php',
+            {
+                method: 'GET',
+                credentials: 'same-origin',
+                cache: 'no-store'
+            }
+        );
+
+        const text = await result.text();
+        const data = JSON.parse(text);
+
+        status.textContent = 'HTTP STATUS: ' + result.status;
+
+        responseBox.textContent =
+            JSON.stringify(data, null, 4);
+
+    } catch (error) {
+
+        status.textContent = 'REQUEST ERROR';
+        responseBox.textContent = error.message;
+
+    } finally {
+
+        button.disabled = false;
+        button.textContent = 'CHECK SESSION';
+
+    }
+
+});
+
+
+// Pengujian API Logout
+document.getElementById('logoutButton')
+.addEventListener('click', async function() {
+
+    const button = this;
+    const status = document.getElementById('status');
+    const responseBox = document.getElementById('response');
+
+    button.disabled = true;
+    button.textContent = 'LOGGING OUT...';
+
+    status.textContent = 'Mengirim request logout...';
+    responseBox.textContent = '';
+
+    try {
+
+        const result = await fetch(
+            './auth/logout.php',
+            {
+                method: 'POST',
+                credentials: 'same-origin',
+                cache: 'no-store'
+            }
+        );
+
+        const text = await result.text();
+        const data = JSON.parse(text);
+
+        status.textContent = 'HTTP STATUS: ' + result.status;
+
+        responseBox.textContent =
+            JSON.stringify(data, null, 4);
+
+    } catch (error) {
+
+        status.textContent = 'REQUEST ERROR';
+        responseBox.textContent = error.message;
+
+    } finally {
+
+        button.disabled = false;
+        button.textContent = 'LOGOUT';
+
+    }
+
+});
+
+
+
+</script>
+
+</body>
+</html>

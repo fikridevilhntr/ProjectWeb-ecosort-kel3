@@ -1,0 +1,323 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#166534">
+
+  <meta
+    name="description"
+    content="Buat akun EcoSort dan mulai perjalanan memilah sampah."
+  >
+
+  <title>Daftar Akun - EcoSort</title>
+
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="../assets/icon/favicon.svg?v=2"
+  >
+
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+
+<body>
+
+  <div id="auth-root"></div>
+
+  <noscript>
+    <p>
+      EcoSort membutuhkan JavaScript.
+      Silakan aktifkan JavaScript pada browser Anda.
+    </p>
+  </noscript>
+
+  <script type="module">
+
+    import {
+      renderAuthView,
+      bindAuthView
+    } from "../js/components/auth-view.js";
+
+    import {
+      submitAuthentication,
+      requestGoogleLogin,
+      AUTH_MESSAGES
+    } from "../js/core/auth.js";
+
+
+    const root = document.getElementById("auth-root");
+
+    if (!root) {
+      throw new Error("ECOSORT: Auth root tidak ditemukan.");
+    }
+
+
+    const state = {
+      mode: "register",
+      role: "User",
+      name: "",
+      email: "",
+      password: "",
+      remember: false,
+      showPassword: false,
+      loading: false,
+      errors: {},
+      message: "",
+      tone: ""
+    };
+
+
+    let unbindView = () => {};
+
+
+    function captureFormValues() {
+
+      const form = root.querySelector(
+        '[data-form="auth"]'
+      );
+
+      if (!form) return;
+
+      form.querySelectorAll(".field").forEach(field => {
+
+        const label = field.querySelector(
+          ":scope > span"
+        );
+
+        const input = field.querySelector("input");
+
+        if (!label || !input) return;
+
+        const labelText = label.textContent.trim();
+
+        if (labelText === "Nama lengkap") {
+          state.name = input.value;
+        }
+
+        if (labelText === "Alamat email") {
+          state.email = input.value;
+        }
+
+        if (labelText === "Kata sandi") {
+          state.password = input.value;
+          state.showPassword = input.type === "text";
+        }
+
+      });
+
+    }
+
+
+    function cleanupView() {
+      unbindView();
+      unbindView = () => {};
+    }
+
+
+    function renderRegistration() {
+
+      cleanupView();
+
+      root.innerHTML = renderAuthView(state);
+
+      unbindView = bindAuthView(root, {
+
+        onSubmit: values => {
+          handleRegistration(values);
+        },
+
+        onModeChange: mode => {
+
+          captureFormValues();
+
+          if (mode === "login") {
+            window.location.assign("./login.html");
+            return;
+          }
+
+          state.mode = mode;
+          state.errors = {};
+          state.message = "";
+          state.tone = "";
+          state.loading = false;
+
+          renderRegistration();
+        },
+
+        onRoleChange: role => {
+          captureFormValues();
+          state.role = role;
+          renderRegistration();
+        },
+        onGoogleLogin: async () => {
+
+          state.loading = true;
+          state.message = "";
+          state.tone = "";
+
+          renderRegistration();
+
+          try {
+            const result = await requestGoogleLogin();
+
+            state.loading = false;
+
+            if (result.success) {
+              state.message = result.message;
+              state.tone = "success";
+              if (result.action === "login" && result.user) {
+                const destinations = {
+                  "User": "./user/user-dashboard.html",
+                  "Sub Admin": "./subadmin/subadmin-dashboard.html"
+                };
+                const destination = destinations[result.user.role];
+                if (destination) {
+                  window.location.assign(destination);
+                  return;
+                }
+                window.location.assign("./landing.html");
+              } else {
+                renderRegistration();
+              }
+            } else {
+              state.message = result.message || "Login dengan Google gagal.";
+              state.tone = "error";
+              renderRegistration();
+            }
+          } catch (error) {
+            state.loading = false;
+            state.message = error.message || "Login dengan Google gagal.";
+            state.tone = "error";
+            renderRegistration();
+          }
+
+        },
+
+        onSuperAdmin: () => {
+
+          window.location.assign("./login.html");
+
+        }
+
+      });
+
+    }
+
+
+    async function handleRegistration(values) {
+
+      if (state.loading) return;
+
+      Object.assign(state, values);
+
+      state.loading = true;
+      state.errors = {};
+      state.message = "";
+      state.tone = "";
+
+      renderRegistration();
+
+      try {
+
+        const result = await submitAuthentication({
+
+          mode: "register",
+
+          role: state.role,
+
+          name: state.name,
+
+          email: state.email,
+
+          password: state.password
+
+        });
+
+
+        state.loading = false;
+
+
+        if (!result.success) {
+
+          state.errors = result.errors || {};
+
+          state.message = result.message || "";
+
+          state.tone = "error";
+
+          renderRegistration();
+
+          return;
+
+        }
+
+
+        if (result.action === "register") {
+
+          state.mode = "login";
+
+          state.password = "";
+
+          state.showPassword = false;
+
+          state.errors = {};
+
+          state.message =
+            result.message || AUTH_MESSAGES.register;
+
+          // Titip pesan sukses agar tampil mencolok di halaman login
+          try {
+            window.sessionStorage.setItem(
+              "ecosort-flash",
+              JSON.stringify({
+                message: state.message,
+                tone: "success",
+                email: state.email
+              })
+            );
+          } catch {}
+
+          window.location.assign("./login.html");
+
+          return;
+
+        }
+
+
+        state.message =
+          result.message || "Registrasi tidak dapat diproses.";
+
+        state.tone = "error";
+
+        renderRegistration();
+
+      } catch (error) {
+
+        console.error(
+          "ECOSORT: Registration error.",
+          error
+        );
+
+        state.loading = false;
+
+        state.message =
+          error.message ||
+          "Registrasi gagal. Silakan coba kembali.";
+
+        state.tone = "error";
+
+        renderRegistration();
+
+      }
+
+    }
+
+
+    renderRegistration();
+
+  </script>
+
+</body>
+</html>

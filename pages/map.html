@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#166534">
+  <meta name="description" content="Peta titik pembuangan sampah, bank sampah, dan pengumpulan B3 terdekat dari lokasi Anda.">
+  <title>Peta Sampah | EcoSort</title>
+
+  <link rel="icon" type="image/svg+xml" href="../assets/icon/favicon.svg?v=2">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+
+<body>
+
+  <div id="app-root"></div>
+
+  <noscript>
+    <p>Aktifkan JavaScript untuk menggunakan EcoSort.</p>
+  </noscript>
+
+  <!-- Leaflet (peta). Skrip klasik dimuat sebelum modul di bawah. -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+
+  <script type="module">
+    import { showToast, confirmLogout } from "../js/components/feedback.js";
+    import { getActiveSession, logout } from "../js/core/auth.js?v=20261117-identity-refresh-2";
+    import { allowedPagesForRole, pageFromHash } from "../js/core/router.js";
+    import { renderSidebar, bindSidebar, renderHeader, bindHeader } from "../js/core/layout.js?v=20261117-identity-refresh-2";
+    import {
+      POINT_TYPES,
+      DEFAULT_CENTER,
+      listPoints,
+      addPoint,
+      removePoint,
+      distanceKm,
+      formatDistance
+    } from "../js/modules/map-data.js";
+
+
+    /* =========================================
+       SESSION VALIDATION
+    ========================================= */
+
+    let session = null;
+
+    try {
+      const response = await fetch(
+        "../api/auth/check-session.php",
+        {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            "Accept": "application/json"
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok && data.success && data.user) {
+        session = data.user;
+      }
+    } catch (error) {
+      console.error("ECOSORT: Gagal memeriksa PHP Session.", error);
+    }
+
+    if (!session) {
+      window.location.replace("./login.html");
+      throw new Error("ECOSORT: Session tidak ditemukan.");
+    }
+
+    const role = session.role;
+    const allowedPages = allowedPagesForRole(role);
+
+    if (!allowedPages.has("map")) {
+      const homes = {
+        User: "./user/user-dashboard.html",
+        "Sub Admin": "./subadmin/subadmin-dashboard.html",
+        "Super Admin": "./superadmin/superadmin-dashboard.html"
+      };
+
+      window.location.replace(homes[role] || "./login.html");
+      throw new Error("ECOSORT: Halaman peta tidak diizinkan.");
+    }
+
+    const root = document.getElementById("app-root");
+
+    if (!root) {
+      throw new Error("ECOSORT: App root tidak ditemukan.");
+    }
+
+    // Hanya pengelola yang boleh menambah / menghapus titik
+    const canManage = role === "Sub Admin" || role === "Super Admin";
+
+
+    /* =========================================
+       NAVIGATION
+    ========================================= */
+
+    const PAGE_ROUTES = {
+      User: {
+        dashboard: "./user/user-dashboard.html",
+        classify: "./user/user-classification.html",
+        history: "./user/user-history.html",
+        game: "./user/user-game.html",
+        map: "./map.html",
+        profile: "./user/user-profile.html",
+        settings: "./settings.html"
+      },
+
+      "Sub Admin": {
+        dashboard: "./subadmin/subadmin-dashboard.html",
+        waste: "./subadmin/subadmin-waste.html",
+        guides: "./subadmin/subadmin-guides.html",
+        map: "./map.html",
+        reports: "./reports.html",
+        profile: "./user/user-profile.html",
+        settings: "./settings.html"
+      },
+
+      "Super Admin": {
+        dashboard: "./superadmin/superadmin-dashboard.html",
+        users: "./superadmin/superadmin-users.html",
+        activity: "./superadmin/superadmin-activity.html",
+        waste: "./superadmin/superadmin-waste-page.html",
+        guides: "./superadmin/superadmin-guides-page.html",
+        dataset: "./superadmin/superadmin-dataset-page.html",
+        model: "./superadmin/superadmin-model-page.html",
+        map: "./map.html",
+        reports: "./reports.html",
+        profile: "./user/user-profile.html",
+        settings: "./settings.html"
+      }
+    };
+
+    let sidebarOpen = false;
+    let removeHeaderEvents = () => {};
+
+    function navigate(page) {
+
+      if (!allowedPages.has(page)) return false;
+
+      const destination = PAGE_ROUTES[role]?.[page];
+
+      if (!destination) return false;
+
+      const target = new URL(destination, window.location.href);
+
+      target.hash = `app/${page}`;
+
+      window.location.assign(target.href);
+
+      return true;
+
+    }
+
+    async function handleLogout() {
+
+      const confirmed = await confirmLogout();
+
+      if (!confirmed) return;
+
+      if (logout()) {
+        window.location.assign("./landing.html");
+      } else {
+        showToast("Gagal keluar dari akun.", "error");
+      }
+
+    }
+
+
+    /* =========================================
+       HELPERS
+    ========================================= */
+
+    function escapeHTML(value = "") {
+      return String(value).replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+      })[character]);
+    }
+
+    // Hanya tautan Google Maps yang ditampilkan sebagai sumber
+    function sourceLink(point) {
+
+      const url = String(point.sourceUrl || "");
+
+      if (!url.startsWith("https://maps.google.com/")) return "";
+
+      return `<a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer" data-stop>Sumber: Google Maps</a>`;
+
+    }
+
+    function directionsURL(point) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${point.lat},${point.lng}`;
+    }
+
+
+    /* =========================================
+       STATE
+    ========================================= */
+
+    let points = [];
+    let activeTypes = new Set(Object.keys(POINT_TYPES));
+    let userPos = null;        // { lat, lng } setelah izin lokasi diberikan
+    let addMode = false;       // true saat admin sedang menambah titik
+    let pending = null;        // { lat, lng } titik baru yang dipilih di peta
+
+    let map = null;
+    let markerLayer = null;
+    let userMarker = null;
+    let pendingMarker = null;
+
+    const markersById = new Map();
+
+    let el = {};               // referensi elemen, diisi setelah render
+
+
+    /* =========================================
+       DATA TURUNAN
+    ========================================= */
+
+    function visiblePoints() {
+
+      const rows = points
+        .filter(point => activeTypes.has(point.type))
+        .map(point => ({
+          ...point,
+          distance: userPos ? distanceKm(userPos, point) : NaN
+        }));
+
+      rows.sort((a, b) =>
+        userPos
+          ? a.distance - b.distance
+          : a.name.localeCompare(b.name, "id")
+      );
+
+      return rows;
+
+    }
+
+
+    /* =========================================
+       RENDER BAGIAN DINAMIS
+    ========================================= */
+
+    function renderFilters() {
+
+      el.filters.innerHTML = Object.entries(POINT_TYPES).map(([id, type]) => `
+        <button
+          type="button"
+          class="map-chip"
+          data-filter="${id}"
+          aria-pressed="${activeTypes.has(id)}"
+        >
+          <span aria-hidden="true">${type.emoji}</span>
+          ${escapeHTML(type.short)}
+        </button>
+      `).join("");
+
+    }
+
+    function renderList() {
+
+      const rows = visiblePoints();
+
+      if (!rows.length) {
+        el.list.innerHTML = `
+          <div class="map-empty">
+            Belum ada titik untuk jenis yang dipilih.
+          </div>
+        `;
+        return;
+      }
+
+      el.list.innerHTML = rows.map(point => {
+
+        const type = POINT_TYPES[point.type];
+
+        return `
+          <div
+            class="map-item"
+            role="button"
+            tabindex="0"
+            data-focus="${escapeHTML(point.id)}"
+          >
+            <div class="map-item-top">
+              <b>${escapeHTML(point.name)}</b>
+              ${userPos
+                ? `<span class="map-distance">${formatDistance(point.distance)}</span>`
+                : ""}
+            </div>
+
+            <div>
+              <span class="map-tag" style="--tag:${type.color}">
+                ${type.emoji} ${escapeHTML(type.short)}
+              </span>
+            </div>
+
+            ${point.address
+              ? `<small>${escapeHTML(point.address)}</small>`
+              : ""}
+
+            ${point.hours
+              ? `<small>Jam buka: ${escapeHTML(point.hours)}</small>`
+              : ""}
+
+            <div class="map-item-actions">
+              <a
+                class="map-btn small"
+                href="${directionsURL(point)}"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-stop
+              >Rute</a>
+
+              ${sourceLink(point)}
+
+              ${canManage
+                ? `<button
+                     type="button"
+                     class="map-btn small danger"
+                     data-delete="${escapeHTML(point.id)}"
+                   >Hapus</button>`
+                : ""}
+            </div>
+          </div>
+        `;
+
+      }).join("");
+
+    }
+
+    function pinIcon(typeId, extraClass = "") {
+
+      const type = POINT_TYPES[typeId];
+
+      return window.L.divIcon({
+        className: "map-pin-wrap",
+        html: `<span class="map-pin ${extraClass}" style="--pin:${type.color}">${type.emoji}</span>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+        popupAnchor: [0, -18]
+      });
+
+    }
+
+    function popupHTML(point) {
+
+      const type = POINT_TYPES[point.type];
+
+      return `
+        <div class="map-popup">
+          <b>${escapeHTML(point.name)}</b>
+          <span>${type.emoji} ${escapeHTML(type.label)}</span>
+          ${point.address ? `<span>${escapeHTML(point.address)}</span>` : ""}
+          ${point.hours ? `<span>Jam buka: ${escapeHTML(point.hours)}</span>` : ""}
+          <a href="${directionsURL(point)}" target="_blank" rel="noopener noreferrer">
+            Buka rute di Google Maps
+          </a>
+          ${point.sourceUrl ? `<span>Sumber data: Google Maps</span>` : ""}
+        </div>
+      `;
+
+    }
+
+    function syncMarkers() {
+
+      if (!map) return;
+
+      markerLayer.clearLayers();
+      markersById.clear();
+
+      visiblePoints().forEach(point => {
+
+        const marker = window.L
+          .marker([point.lat, point.lng], { icon: pinIcon(point.type) })
+          .bindPopup(popupHTML(point));
+
+        marker.addTo(markerLayer);
+        markersById.set(point.id, marker);
+
+      });
+
+    }
+
+    function refresh() {
+      renderList();
+      syncMarkers();
+    }
+
+
+    /* =========================================
+       FORM TAMBAH TITIK (ADMIN)
+    ========================================= */
+
+    function renderForm() {
+
+      if (!canManage) {
+        el.form.innerHTML = "";
+        return;
+      }
+
+      if (!addMode) {
+        el.form.innerHTML = `
+          <button type="button" class="map-btn primary" data-add-toggle>
+            + Tambah titik baru
+          </button>
+        `;
+        return;
+      }
+
+      el.form.innerHTML = `
+        <div class="map-form">
+
+          <h3>Tambah titik baru</h3>
+
+          <p>Klik di peta untuk menentukan lokasi, lalu isi data di bawah.</p>
+
+          <div class="map-coords" data-coords></div>
+
+          <label>
+            Nama tempat
+            <input type="text" data-field="name" maxlength="80" placeholder="Contoh: Bank Sampah Melati">
+          </label>
+
+          <label>
+            Jenis
+            <select data-field="type">
+              ${Object.entries(POINT_TYPES).map(([id, type]) => `
+                <option value="${id}">${escapeHTML(type.label)}</option>
+              `).join("")}
+            </select>
+          </label>
+
+          <label>
+            Alamat
+            <input type="text" data-field="address" maxlength="140" placeholder="Jalan, kelurahan">
+          </label>
+
+          <label>
+            Jam buka
+            <input type="text" data-field="hours" maxlength="60" placeholder="08.00 - 15.00">
+          </label>
+
+          <div class="map-form-actions">
+            <button type="button" class="map-btn primary" data-save>Simpan</button>
+            <button type="button" class="map-btn" data-use-me>Pakai lokasi saya</button>
+            <button type="button" class="map-btn" data-add-toggle>Batal</button>
+          </div>
+
+        </div>
+      `;
+
+      updateCoords();
+
+    }
+
+    function updateCoords() {
+
+      const box = el.form.querySelector("[data-coords]");
+
+      if (!box) return;
+
+      box.textContent = pending
+        ? `Koordinat: ${pending.lat.toFixed(5)}, ${pending.lng.toFixed(5)}`
+        : "Koordinat: belum dipilih";
+
+    }
+
+    function setPending(lat, lng) {
+
+      pending = { lat, lng };
+
+      if (map) {
+
+        if (pendingMarker) {
+          pendingMarker.setLatLng([lat, lng]);
+        } else {
+          pendingMarker = window.L
+            .marker([lat, lng], { icon: pinIcon("tong", "pending") })
+            .addTo(map);
+        }
+
+      }
+
+      updateCoords();
+
+    }
+
+    function clearPending() {
+
+      pending = null;
+
+      if (pendingMarker) {
+        pendingMarker.remove();
+        pendingMarker = null;
+      }
+
+    }
+
+    function toggleAddMode(force) {
+
+      addMode = typeof force === "boolean" ? force : !addMode;
+
+      if (!addMode) clearPending();
+
+      renderForm();
+
+    }
+
+    let savingPoint = false;
+
+    async function saveNewPoint() {
+
+      const read = name =>
+        el.form.querySelector(`[data-field="${name}"]`)?.value || "";
+
+      const name = read("name").trim();
+
+      if (name.length < 3) {
+        showToast("Nama tempat minimal 3 karakter.", "error");
+        return;
+      }
+
+      if (!pending) {
+        showToast("Klik peta untuk menentukan lokasi titik.", "error");
+        return;
+      }
+
+      if (savingPoint) return;
+      savingPoint = true;
+
+      try {
+        const saved = await addPoint({
+          name,
+          type: read("type"),
+          address: read("address"),
+          hours: read("hours"),
+          lat: pending.lat,
+          lng: pending.lng
+        });
+
+        if (!saved) {
+          showToast("Titik gagal disimpan.", "error");
+          return;
+        }
+
+        points = [...points.filter(point => point.id !== saved.id), saved];
+
+        // Pastikan jenis titik baru ikut tampil
+        activeTypes.add(saved.type);
+
+        toggleAddMode(false);
+        renderFilters();
+        refresh();
+
+        map?.setView([saved.lat, saved.lng], Math.max(map.getZoom(), 15));
+
+        showToast("Titik berhasil ditambahkan.");
+      } catch (error) {
+        console.error("ECOSORT: Gagal menyimpan titik peta.", error);
+        showToast(
+          typeof error?.message === "string" && error.message.trim()
+            ? error.message
+            : "Titik gagal disimpan.",
+          "error"
+        );
+      } finally {
+        savingPoint = false;
+      }
+
+    }
+
+    async function deletePoint(id) {
+
+      const point = points.find(item => item.id === id);
+
+      if (!point) return;
+
+      if (!window.confirm(`Hapus titik "${point.name}"?`)) return;
+
+      try {
+        if (!await removePoint(id)) {
+          showToast("Titik gagal dihapus.", "error");
+          return;
+        }
+
+        points = points.filter(item => item.id !== id);
+        refresh();
+        showToast("Titik dihapus.");
+      } catch (error) {
+        console.error("ECOSORT: Gagal menghapus titik peta.", error);
+        showToast("Titik gagal dihapus.", "error");
+      }
+
+    }
+
+
+    /* =========================================
+       PETA & LOKASI PENGGUNA
+    ========================================= */
+
+    function showNote(message) {
+
+      if (!el.note) return;
+
+      el.note.textContent = message || "";
+      el.note.hidden = !message;
+
+    }
+
+    function initMap() {
+
+      if (typeof window.L === "undefined") {
+
+        el.canvas.innerHTML = "";
+
+        showNote(
+          "Peta tidak dapat dimuat (perlu koneksi internet). " +
+          "Daftar titik di samping tetap bisa dipakai."
+        );
+
+        return;
+
+      }
+
+      map = window.L
+        .map(el.canvas)
+        .setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], 14);
+
+      window.L.tileLayer(
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        {
+          maxZoom: 19,
+          attribution: "&copy; kontributor OpenStreetMap"
+        }
+      ).addTo(map);
+
+      markerLayer = window.L.layerGroup().addTo(map);
+
+      map.on("click", event => {
+        if (addMode) setPending(event.latlng.lat, event.latlng.lng);
+      });
+
+    }
+
+    function updateUserMarker() {
+
+      if (!map || !userPos) return;
+
+      if (userMarker) {
+        userMarker.setLatLng([userPos.lat, userPos.lng]);
+        return;
+      }
+
+      userMarker = window.L
+        .circleMarker([userPos.lat, userPos.lng], {
+          radius: 9,
+          color: "#ffffff",
+          weight: 3,
+          fillColor: "#2563eb",
+          fillOpacity: 1
+        })
+        .bindTooltip("Lokasi kamu")
+        .addTo(map);
+
+    }
+
+    function locate(manual = false) {
+
+      if (!navigator.geolocation) {
+
+        showNote("Browser ini tidak mendukung deteksi lokasi.");
+
+        if (manual) showToast("Deteksi lokasi tidak didukung.", "error");
+
+        return;
+
+      }
+
+      navigator.geolocation.getCurrentPosition(
+
+        position => {
+
+          userPos = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          };
+
+          showNote("");
+
+          updateUserMarker();
+
+          map?.setView([userPos.lat, userPos.lng], 15);
+
+          refresh();
+
+          if (manual) showToast("Lokasi ditemukan. Titik diurutkan dari yang terdekat.");
+
+        },
+
+        () => {
+
+          showNote(
+            "Lokasi belum aktif, jadi peta memakai pusat bawaan (" +
+            DEFAULT_CENTER.label +
+            "). Izinkan akses lokasi di browser agar titik terdekat " +
+            "tampil dari posisimu. Fitur ini membutuhkan alamat https atau localhost."
+          );
+
+          if (manual) showToast("Tidak bisa membaca lokasi. Periksa izin lokasi browser.", "error");
+
+        },
+
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+
+      );
+
+    }
+
+
+    /* =========================================
+       RENDER UTAMA
+    ========================================= */
+
+    function renderApplication() {
+
+      root.innerHTML = `
+
+        <div class="app-shell">
+
+          ${renderSidebar({ role, page: "map", open: sidebarOpen })}
+
+          <div class="app-main">
+
+            ${renderHeader({ role })}
+
+            <main class="map-main">
+
+              <div class="map-wrap">
+
+                <div class="map-head">
+
+                  <div>
+                    <span class="kicker">PETA SAMPAH</span>
+                    <h1>Titik pembuangan terdekat</h1>
+                    <p>
+                      Temukan tempat sampah, TPS, bank sampah, dan titik
+                      pengumpulan B3 di sekitarmu. Aktifkan lokasi agar daftar
+                      diurutkan dari yang paling dekat.
+                    </p>
+                  </div>
+
+                  <button type="button" class="map-btn primary" data-locate>
+                    📍 Gunakan lokasi saya
+                  </button>
+
+                </div>
+
+                <div class="map-filters" data-filters></div>
+
+                <div class="map-layout">
+
+                  <div class="map-canvas-card">
+                    <div id="map-canvas"></div>
+                    <div class="map-note" data-note hidden></div>
+                  </div>
+
+                  <aside class="map-side">
+                    <div data-map-form></div>
+                    <div class="map-list" data-list></div>
+                  </aside>
+
+                </div>
+
+              </div>
+
+            </main>
+
+          </div>
+
+          <div
+            class="side-overlay"
+            data-action="close-overlay"
+            style="display:none"
+          ></div>
+
+        </div>
+
+        <div id="toast-root"></div>
+
+      `;
+
+      el = {
+        canvas: root.querySelector("#map-canvas"),
+        filters: root.querySelector("[data-filters]"),
+        list: root.querySelector("[data-list]"),
+        form: root.querySelector("[data-map-form]"),
+        note: root.querySelector("[data-note]")
+      };
+
+
+      /* ----- sidebar ----- */
+
+      const sidebar = root.querySelector(".sidebar");
+      const overlay = root.querySelector(".side-overlay");
+
+      function setSidebarOpen(open) {
+
+        sidebarOpen = Boolean(open);
+
+        sidebar.classList.toggle("sidebar-open", sidebarOpen);
+
+        overlay.style.display = sidebarOpen ? "block" : "none";
+
+      }
+
+      bindSidebar(sidebar, {
+        setPage: navigate,
+        setOpen: setSidebarOpen,
+        onLogout: handleLogout
+      });
+
+      overlay.addEventListener("click", () => setSidebarOpen(false));
+
+
+      /* ----- header ----- */
+
+      const header = root.querySelector(".app-header");
+
+      removeHeaderEvents = bindHeader(header, {
+        role,
+        onMenu: () => setSidebarOpen(true),
+        onNavigate: navigate
+      });
+
+
+      /* ----- peta ----- */
+
+      renderFilters();
+      renderForm();
+      initMap();
+      refresh();
+
+
+      /* ----- interaksi ----- */
+
+      root.querySelector("[data-locate]")
+        .addEventListener("click", () => locate(true));
+
+      root.querySelector(".map-main").addEventListener("click", event => {
+
+        const filter = event.target.closest("[data-filter]");
+
+        if (filter) {
+
+          const id = filter.dataset.filter;
+
+          if (activeTypes.has(id)) activeTypes.delete(id);
+          else activeTypes.add(id);
+
+          renderFilters();
+          refresh();
+
+          return;
+
+        }
+
+        if (event.target.closest("[data-add-toggle]")) {
+          toggleAddMode();
+          return;
+        }
+
+        if (event.target.closest("[data-save]")) {
+          saveNewPoint();
+          return;
+        }
+
+        if (event.target.closest("[data-use-me]")) {
+
+          if (!userPos) {
+            showToast("Lokasi kamu belum terdeteksi. Tekan \"Gunakan lokasi saya\" dulu.", "error");
+            return;
+          }
+
+          setPending(userPos.lat, userPos.lng);
+
+          return;
+
+        }
+
+        const del = event.target.closest("[data-delete]");
+
+        if (del) {
+          deletePoint(del.dataset.delete);
+          return;
+        }
+
+        if (event.target.closest("[data-stop]")) return;
+
+        const item = event.target.closest("[data-focus]");
+
+        if (item) focusPoint(item.dataset.focus);
+
+      });
+
+      el.list.addEventListener("keydown", event => {
+
+        if (event.key !== "Enter" && event.key !== " ") return;
+
+        const item = event.target.closest("[data-focus]");
+
+        if (!item || event.target !== item) return;
+
+        event.preventDefault();
+
+        focusPoint(item.dataset.focus);
+
+      });
+
+      // Minta lokasi saat halaman dibuka
+      locate(false);
+
+    }
+
+    function focusPoint(id) {
+
+      const point = points.find(item => item.id === id);
+      const marker = markersById.get(id);
+
+      if (!point || !map) return;
+
+      map.setView([point.lat, point.lng], Math.max(map.getZoom(), 16));
+
+      marker?.openPopup();
+
+    }
+
+
+    /* =========================================
+       INITIALIZATION
+    ========================================= */
+
+    const requestedPage = pageFromHash();
+
+    if (requestedPage && requestedPage !== "map") {
+
+      navigate(requestedPage);
+
+    } else {
+
+      if (!requestedPage) {
+        window.history.replaceState(null, "", "#app/map");
+      }
+
+      let pointsLoadFailed = false;
+      try {
+        points = await listPoints({ migrateLegacy: canManage });
+      } catch (error) {
+        pointsLoadFailed = true;
+        console.error("ECOSORT: Gagal memuat atau menyinkronkan titik peta.", error);
+        try {
+          points = await listPoints();
+        } catch (fallbackError) {
+          console.error("ECOSORT: Gagal memuat titik peta dari database.", fallbackError);
+          points = [];
+        }
+      }
+
+      renderApplication();
+      if (pointsLoadFailed) {
+        showToast("Titik peta gagal dimuat atau disinkronkan.", "error");
+      }
+
+    }
+
+    window.addEventListener(
+      "pagehide",
+      () => {
+        removeHeaderEvents();
+        map?.remove();
+      },
+      { once: true }
+    );
+
+  </script>
+
+</body>
+
+</html>

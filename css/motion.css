@@ -1,0 +1,656 @@
+/* ============================================
+   ECOSORT
+   MOTION STYLESHEET
+   Animasi halus untuk login, register, dan aplikasi.
+
+   Catatan:
+   - Animasi "masuk" hanya aktif saat <body> memiliki
+     class .is-booting (dipasang oleh js/components/motion.js
+     saat halaman/mode baru tampil). Ini mencegah animasi
+     terulang setiap kali UI dirender ulang (mis. error form).
+   - Semua animasi dimatikan oleh prefers-reduced-motion.
+============================================ */
+
+:root {
+  --mo-ease: cubic-bezier(.2, .8, .2, 1);
+  --mo-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --mo-fast: .18s;
+  --mo-base: .45s;
+}
+
+/* ============================================
+   KEYFRAMES
+============================================ */
+
+@keyframes moFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes moFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes moSlideRight {
+  from { opacity: 0; transform: translateX(-26px); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes moSlideLeft {
+  from { opacity: 0; transform: translateX(26px); }
+  to   { opacity: 1; transform: none; }
+}
+
+@keyframes moPop {
+  0%   { opacity: 0; transform: scale(.6); }
+  70%  { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes moFloat {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-9px); }
+}
+
+@keyframes moRing {
+  0%   { transform: scale(.9); opacity: .55; }
+  100% { transform: scale(1.7); opacity: 0; }
+}
+
+@keyframes moSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes moGrow {
+  from { transform: scaleY(0); }
+  to   { transform: scaleY(1); }
+}
+
+@keyframes moShimmer {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+}
+
+@keyframes moDrift {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50%      { transform: translate(18px, -14px) scale(1.06); }
+}
+
+@keyframes moCheck {
+  0%   { transform: scale(0) rotate(-30deg); }
+  70%  { transform: scale(1.25) rotate(6deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+
+@keyframes moShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+
+/* ============================================
+   1. LOGIN / REGISTER / LUPA PASSWORD
+============================================ */
+
+/* Panel kiri: masuk dari kiri */
+body.is-booting .auth-brand {
+  animation: moSlideRight .45s var(--mo-ease) both;
+}
+
+body.is-booting .auth-quote .quote-mark {
+  animation: moPop .4s var(--mo-spring) .12s both;
+}
+
+body.is-booting .auth-quote h2 {
+  animation: moFadeUp .4s var(--mo-ease) .15s both;
+}
+
+body.is-booting .auth-quote p {
+  animation: moFadeUp .4s var(--mo-ease) .2s both;
+}
+
+/* Lingkaran logo: melayang pelan + cincin berdenyut (selalu hidup, ringan) */
+.auth-circle {
+  position: relative;
+  animation: moFloat 5s ease-in-out infinite;
+}
+
+.auth-circle::before,
+.auth-circle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(134, 239, 172, .55);
+  pointer-events: none;
+  animation: moRing 3.6s ease-out infinite;
+}
+
+.auth-circle::after {
+  animation-delay: 0.70s;
+}
+
+/* Dekorasi lingkaran di panel kiri bergerak lambat */
+.auth-brand:before,
+.auth-brand:after {
+  animation: moDrift 14s ease-in-out infinite;
+}
+
+.auth-brand:after {
+  animation-duration: 18s;
+  animation-direction: reverse;
+}
+
+/* Panel kanan: form masuk dari kanan, lalu isi muncul berurutan */
+body.is-booting .auth-form-wrap {
+  animation: moSlideLeft .4s var(--mo-ease) .05s both;
+}
+
+body.is-booting .auth-form > * {
+  animation: moFadeUp .35s var(--mo-ease) both;
+}
+
+body.is-booting .auth-form > *:nth-child(1) { animation-delay: 0.03s; }
+body.is-booting .auth-form > *:nth-child(2) { animation-delay: 0.05s; }
+body.is-booting .auth-form > *:nth-child(3) { animation-delay: 0.07s; }
+body.is-booting .auth-form > *:nth-child(4) { animation-delay: 0.09s; }
+body.is-booting .auth-form > *:nth-child(5) { animation-delay: 0.11s; }
+body.is-booting .auth-form > *:nth-child(6) { animation-delay: 0.13s; }
+body.is-booting .auth-form > *:nth-child(7) { animation-delay: 0.15s; }
+body.is-booting .auth-form > *:nth-child(8) { animation-delay: 0.17s; }
+body.is-booting .auth-form > *:nth-child(9) { animation-delay: 0.19s; }
+body.is-booting .auth-form > *:nth-child(n+10) { animation-delay: 0.21s; }
+
+/* Logo mobile */
+body.is-booting .mobile-auth-logo,
+body.is-booting .superadmin-mobile-logo {
+  animation: moFadeUp .5s var(--mo-ease) both;
+}
+
+/* Input: ikon & border bereaksi saat fokus */
+.input-wrap {
+  transition:
+    border-color var(--mo-fast) ease,
+    box-shadow var(--mo-fast) ease,
+    transform var(--mo-fast) var(--mo-ease);
+}
+
+.input-wrap:focus-within {
+  transform: translateY(-1px);
+}
+
+.input-wrap svg {
+  transition: color var(--mo-fast) ease, transform var(--mo-fast) var(--mo-ease);
+}
+
+.input-wrap:focus-within svg {
+  color: var(--primary, #166534);
+  transform: scale(1.1);
+}
+
+/* Field error: bergetar singkat */
+.input-wrap.input-error {
+  animation: moShake .4s ease-out;
+}
+
+.field-error {
+  animation: moFadeUp .25s var(--mo-ease) both;
+}
+
+/* Pilihan role */
+.role-picker button {
+  transition:
+    background-color var(--mo-fast) ease,
+    border-color var(--mo-fast) ease,
+    color var(--mo-fast) ease,
+    transform var(--mo-fast) var(--mo-ease),
+    box-shadow var(--mo-fast) ease;
+}
+
+.role-picker button:hover {
+  transform: translateY(-2px);
+}
+
+.role-picker button.active {
+  box-shadow: 0 6px 16px rgba(22, 101, 52, .16);
+}
+
+/* Tombol Google & link beralih */
+.google-button,
+.auth-back,
+.superadmin-entry,
+.back-home {
+  transition:
+    transform var(--mo-fast) var(--mo-ease),
+    box-shadow var(--mo-fast) ease,
+    background-color var(--mo-fast) ease,
+    color var(--mo-fast) ease;
+}
+
+.google-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, .08);
+}
+
+.auth-back:hover { transform: translateX(-3px); }
+
+/* Pesan form (sukses/error) */
+.form-message-icon {
+  animation: moPop .5s var(--mo-spring) .1s both;
+}
+
+/* Halaman Super Admin */
+body.is-booting .superadmin-aside {
+  animation: moSlideRight .45s var(--mo-ease) both;
+}
+
+body.is-booting .superadmin-card {
+  animation: moFadeUp .4s var(--mo-ease) .05s both;
+}
+
+.superadmin-icon {
+  animation: moFloat 4.5s ease-in-out infinite;
+}
+
+/* ============================================
+   2. TOMBOL (SELURUH APLIKASI)
+============================================ */
+
+.btn {
+  transition:
+    transform var(--mo-fast) var(--mo-ease),
+    box-shadow var(--mo-fast) ease,
+    background-color var(--mo-fast) ease,
+    border-color var(--mo-fast) ease,
+    color var(--mo-fast) ease,
+    opacity var(--mo-fast) ease;
+}
+
+.btn:not(:disabled):hover {
+  transform: translateY(-2px);
+}
+
+.btn-primary:not(:disabled):hover {
+  box-shadow: 0 10px 22px rgba(22, 101, 52, .28);
+}
+
+.btn:not(:disabled):active {
+  transform: translateY(0) scale(.97);
+  box-shadow: none;
+}
+
+.btn svg {
+  transition: transform var(--mo-fast) var(--mo-ease);
+}
+
+.btn:not(:disabled):hover svg {
+  transform: scale(1.12);
+}
+
+/* Spinner otomatis saat tombol sedang memproses */
+.btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+.btn[aria-busy="true"] > span::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 9px;
+  vertical-align: -2px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: moSpin .7s linear infinite;
+}
+
+/* ============================================
+   3. HALAMAN APLIKASI (USER / SUB ADMIN / SUPER ADMIN)
+============================================ */
+
+/* Konten utama masuk cepat. Sidebar & header sengaja TIDAK dianimasikan
+   agar pindah halaman terasa instan. */
+body.is-booting .app-main > main {
+  animation: moFadeIn .2s ease both;
+}
+
+.sidebar button {
+  transition:
+    background-color var(--mo-fast) ease,
+    color var(--mo-fast) ease,
+    transform var(--mo-fast) var(--mo-ease);
+}
+
+.sidebar nav button:hover,
+.side-bottom button:hover {
+  background: rgba(255, 255, 255, .07);
+  transform: translateX(3px);
+}
+
+.sidebar nav button.active i {
+  animation: moGrow .35s var(--mo-spring) both;
+}
+
+/* Sidebar mobile & overlay */
+.side-overlay {
+  animation: moFadeIn .25s ease both;
+}
+
+/* Judul halaman, kartu statistik, panel: muncul berurutan */
+body.is-booting .page-title,
+body.is-booting .user-welcome,
+body.is-booting .classification-hero {
+  animation: moFadeUp .3s var(--mo-ease) both;
+}
+
+body.is-booting .stats-grid > *,
+body.is-booting .mini-stats > *,
+body.is-booting .metric-grid > *,
+body.is-booting .dashboard-grid > *,
+body.is-booting .user-grid > * {
+  animation: moFadeUp .3s var(--mo-ease) both;
+}
+
+body.is-booting .stats-grid > *:nth-child(1),
+body.is-booting .mini-stats > *:nth-child(1),
+body.is-booting .metric-grid > *:nth-child(1) { animation-delay: 0.05s; }
+body.is-booting .stats-grid > *:nth-child(2),
+body.is-booting .mini-stats > *:nth-child(2),
+body.is-booting .metric-grid > *:nth-child(2) { animation-delay: 0.07s; }
+body.is-booting .stats-grid > *:nth-child(3),
+body.is-booting .mini-stats > *:nth-child(3),
+body.is-booting .metric-grid > *:nth-child(3) { animation-delay: 0.08s; }
+body.is-booting .stats-grid > *:nth-child(4),
+body.is-booting .metric-grid > *:nth-child(4) { animation-delay: 0.10s; }
+
+body.is-booting .dashboard-grid > *:nth-child(1),
+body.is-booting .user-grid > *:nth-child(1) { animation-delay: 0.10s; }
+body.is-booting .dashboard-grid > *:nth-child(2),
+body.is-booting .user-grid > *:nth-child(2) { animation-delay: 0.11s; }
+body.is-booting .dashboard-grid > *:nth-child(n+3),
+body.is-booting .user-grid > *:nth-child(n+3) { animation-delay: 0.13s; }
+
+/* Kartu: sedikit terangkat saat disorot */
+.stat-card,
+.metric-card,
+.mini-stats > div,
+.panel,
+.history-card {
+  transition:
+    transform var(--mo-base) var(--mo-ease),
+    box-shadow var(--mo-base) var(--mo-ease),
+    border-color var(--mo-fast) ease;
+}
+
+.stat-card:hover,
+.metric-card:hover,
+.mini-stats > div:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 30px rgba(15, 23, 42, .08);
+}
+
+.history-card:hover {
+  transform: translateY(-2px);
+}
+
+.stat-icon,
+.mini-icon {
+  transition: transform .35s var(--mo-spring);
+}
+
+.stat-card:hover .stat-icon,
+.mini-stats > div:hover .mini-icon {
+  transform: scale(1.12) rotate(-6deg);
+}
+
+/* Diagram batang tumbuh dari bawah */
+body.is-booting .bar {
+  transform-origin: bottom;
+  animation: moGrow .5s var(--mo-ease) both;
+}
+
+body.is-booting .bar-col:nth-child(1) .bar { animation-delay: 0.11s; }
+body.is-booting .bar-col:nth-child(2) .bar { animation-delay: 0.12s; }
+body.is-booting .bar-col:nth-child(3) .bar { animation-delay: 0.14s; }
+body.is-booting .bar-col:nth-child(4) .bar { animation-delay: 0.15s; }
+body.is-booting .bar-col:nth-child(5) .bar { animation-delay: 0.17s; }
+body.is-booting .bar-col:nth-child(6) .bar { animation-delay: 0.18s; }
+body.is-booting .bar-col:nth-child(7) .bar { animation-delay: 0.20s; }
+
+body.is-booting .donut {
+  animation: moPop .5s var(--mo-spring) .1s both;
+}
+
+/* Daftar aktivitas & riwayat: muncul berurutan */
+body.is-booting .history-cards > *,
+body.is-booting .history-list > *,
+body.is-booting .activity-list > * {
+  animation: moFadeUp .3s var(--mo-ease) both;
+}
+
+body.is-booting .history-cards > *:nth-child(1),
+body.is-booting .history-list > *:nth-child(1),
+body.is-booting .activity-list > *:nth-child(1) { animation-delay: 0.07s; }
+body.is-booting .history-cards > *:nth-child(2),
+body.is-booting .history-list > *:nth-child(2),
+body.is-booting .activity-list > *:nth-child(2) { animation-delay: 0.09s; }
+body.is-booting .history-cards > *:nth-child(3),
+body.is-booting .history-list > *:nth-child(3),
+body.is-booting .activity-list > *:nth-child(3) { animation-delay: 0.10s; }
+body.is-booting .history-cards > *:nth-child(4),
+body.is-booting .history-list > *:nth-child(4),
+body.is-booting .activity-list > *:nth-child(4) { animation-delay: 0.11s; }
+body.is-booting .history-cards > *:nth-child(5),
+body.is-booting .history-list > *:nth-child(5),
+body.is-booting .activity-list > *:nth-child(5) { animation-delay: 0.13s; }
+body.is-booting .history-cards > *:nth-child(n+6),
+body.is-booting .history-list > *:nth-child(n+6),
+body.is-booting .activity-list > *:nth-child(n+6) { animation-delay: 0.14s; }
+
+/* Tabel admin: baris muncul halus */
+body.is-booting tbody tr {
+  animation: moFadeUp .3s var(--mo-ease) both;
+}
+
+body.is-booting tbody tr:nth-child(1) { animation-delay: 0.06s; }
+body.is-booting tbody tr:nth-child(2) { animation-delay: 0.07s; }
+body.is-booting tbody tr:nth-child(3) { animation-delay: 0.08s; }
+body.is-booting tbody tr:nth-child(4) { animation-delay: 0.10s; }
+body.is-booting tbody tr:nth-child(5) { animation-delay: 0.11s; }
+body.is-booting tbody tr:nth-child(n+6) { animation-delay: 0.12s; }
+
+tbody tr {
+  transition: background-color var(--mo-fast) ease;
+}
+
+/* Empty state: ikon melayang pelan */
+.history-empty > span,
+.dashboard-history-empty::before {
+  animation: moFloat 4s ease-in-out infinite;
+}
+
+/* Hero klasifikasi */
+.classification-hero-icon {
+  animation: moFloat 5s ease-in-out infinite;
+}
+
+.classification-hero-icon span {
+  animation: moRing 2.4s ease-out infinite;
+}
+
+.welcome-art {
+  animation: moFloat 6s ease-in-out infinite;
+}
+
+/* ============================================
+   4. FORM KLASIFIKASI
+============================================ */
+
+.classification-form-card {
+  transition: box-shadow var(--mo-base) var(--mo-ease);
+}
+
+.classification-form-card:focus-within {
+  box-shadow: 0 16px 40px rgba(22, 101, 52, .10);
+}
+
+body.is-booting .classification-form-card {
+  animation: moFadeUp .35s var(--mo-ease) .03s both;
+}
+
+body.is-booting .classification-wrap > .b3-inline {
+  animation: moFadeUp .35s var(--mo-ease) .08s both;
+}
+
+.classification-field textarea,
+.input-wrap input {
+  transition:
+    border-color var(--mo-fast) ease,
+    box-shadow var(--mo-fast) ease;
+}
+
+/* Kerangka loading saat memproses klasifikasi */
+.result-skeleton {
+  margin-top: 22px;
+  background: #fff;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 14px;
+  padding: 24px;
+  display: grid;
+  gap: 14px;
+  animation: moFadeIn .25s ease both;
+}
+
+.result-skeleton i {
+  display: block;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(
+    90deg,
+    #eef2f6 25%,
+    #dcfce7 50%,
+    #eef2f6 75%
+  );
+  background-size: 200% 100%;
+  animation: moShimmer 1.3s linear infinite;
+}
+
+.result-skeleton i:nth-child(1) { width: 34%; height: 22px; }
+.result-skeleton i:nth-child(2) { width: 92%; }
+.result-skeleton i:nth-child(3) { width: 78%; }
+.result-skeleton i:nth-child(4) { width: 60%; }
+
+/* Hasil klasifikasi muncul bertahap.
+   Class .result-enter dipasang JS hanya pada tampilan hasil pertama. */
+.result-enter .classification-result {
+  animation: moFadeUp .6s var(--mo-ease) both;
+}
+
+.result-enter .result-burst {
+  animation: moPop .7s var(--mo-spring) .15s both;
+  position: relative;
+}
+
+.result-enter .result-burst::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  opacity: 0;
+  animation: moRing 1.2s ease-out .45s 2;
+  color: var(--primary, #166534);
+}
+
+.result-enter .result-card {
+  animation: moFadeUp .6s var(--mo-ease) .2s both;
+}
+
+.result-enter .waste-summary,
+.result-enter .classification-reason,
+.result-enter .handling-card,
+.result-enter .result-warning,
+.result-enter .result-tip,
+.result-enter .classification-guide,
+.result-enter .result-actions {
+  animation: moFadeUp .55s var(--mo-ease) both;
+}
+
+.result-enter .waste-summary         { animation-delay: .30s; }
+.result-enter .classification-reason { animation-delay: .38s; }
+.result-enter .handling-card         { animation-delay: .46s; }
+.result-enter .result-warning        { animation-delay: .54s; }
+.result-enter .result-tip            { animation-delay: .58s; }
+.result-enter .classification-guide  { animation-delay: .64s; }
+.result-enter .result-actions        { animation-delay: .70s; }
+
+.result-enter .handling-card li {
+  animation: moFadeUp .45s var(--mo-ease) both;
+}
+
+.result-enter .handling-card li:nth-child(1) { animation-delay: .60s; }
+.result-enter .handling-card li:nth-child(2) { animation-delay: .68s; }
+.result-enter .handling-card li:nth-child(3) { animation-delay: .76s; }
+.result-enter .handling-card li:nth-child(4) { animation-delay: .84s; }
+.result-enter .handling-card li:nth-child(n+5) { animation-delay: .92s; }
+
+/* Panduan penanganan yang dibuka/ditutup */
+.classification-guide-detail {
+  animation: moFadeUp .4s var(--mo-ease) both;
+}
+
+.guide-steps li {
+  animation: moFadeUp .4s var(--mo-ease) both;
+}
+
+.guide-steps li:nth-child(1) { animation-delay: .05s; }
+.guide-steps li:nth-child(2) { animation-delay: .10s; }
+.guide-steps li:nth-child(3) { animation-delay: .15s; }
+.guide-steps li:nth-child(4) { animation-delay: .20s; }
+.guide-steps li:nth-child(n+5) { animation-delay: .25s; }
+
+/* Tombol "Hasil Tersimpan": centang muncul */
+.result-actions .btn:disabled svg {
+  animation: moCheck .5s var(--mo-spring) both;
+}
+
+/* ============================================
+   5. MODAL, TOAST, SWITCH
+============================================ */
+
+.toggle-row > i,
+.toggle-row > i em {
+  transition: all .25s var(--mo-spring);
+}
+
+.history-delete {
+  transition:
+    background-color var(--mo-fast) ease,
+    transform var(--mo-fast) var(--mo-ease);
+}
+
+.history-delete:hover {
+  transform: scale(1.08);
+}
+
+.history-delete:active {
+  transform: scale(.94);
+}
+
+/* ============================================
+   REDUCED MOTION
+============================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

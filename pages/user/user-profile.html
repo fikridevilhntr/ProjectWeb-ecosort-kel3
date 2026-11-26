@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#166534">
+  <title>Profil Saya | EcoSort</title>
+  <link rel="icon" type="image/svg+xml" href="../../assets/icon/favicon.svg?v=2">
+  <link rel="stylesheet" href="../../css/style.css">
+</head>
+<body>
+  <div id="app-root"></div>
+  <noscript>Aktifkan JavaScript untuk menggunakan EcoSort.</noscript>
+
+  <script type="module">
+    import { showToast as showSharedToast, confirmLogout as confirmLogoutDialog, confirmDialog } from "../../js/components/feedback.js";
+    import { logout, changeAccountPassword, getAuthenticatedSession } from "../../js/core/auth.js?v=20261117-identity-refresh-2";
+    import { readLocal, writeLocal } from "../../js/core/database.js";
+    import { allowedPagesForRole, pageFromHash } from "../../js/core/router.js";
+    import { renderSidebar, bindSidebar, renderHeader, bindHeader, setAuthenticatedProfile } from "../../js/core/layout.js?v=20261117-identity-refresh-2";
+    import { icon } from "../../js/core/icons.js";
+    import { logActivity } from "../../js/core/activity.js";
+    import { renderActivityPanel, ACTIVITY_PAGE_SIZE } from "../../js/core/activity-view.js";
+
+    
+let session = null;
+try {
+  session = await getAuthenticatedSession();
+} catch (error) {
+  console.error("ECOSORT: Gagal memeriksa PHP Session.", error);
+}
+
+    const role = session?.role;
+
+    const roleHome = {
+      User: "./user-dashboard.html",
+      "Sub Admin": "../subadmin/subadmin-dashboard.html",
+      "Super Admin": "../superadmin/superadmin-dashboard.html"
+    };
+
+    if (!session) {
+      window.location.replace("../login.html");
+      throw new Error("ECOSORT: Session tidak ditemukan.");
+    }
+
+    const root = document.getElementById("app-root");
+    if (!root) throw new Error("ECOSORT: App root tidak ditemukan.");
+
+    const allowedPages = allowedPagesForRole(role);
+
+    if (!allowedPages.has("profile")) {
+      window.location.replace(roleHome[role] || "../login.html");
+      throw new Error("ECOSORT: Role tidak valid.");
+    }
+
+    const sessionEmail = String(session.email || "").trim();
+    const normalizedEmail = (
+      sessionEmail ||
+      `demo-${String(role || "user").toLowerCase().replace(/\s+/g, "-")}`
+    ).toLowerCase();
+    const profileApiUrl = new URL("../../api/profile.php", import.meta.url);
+
+    function profilePhotoUrl(profileData) {
+      if (!profileData?.has_photo) return "";
+      const url = new URL(profileApiUrl.href);
+      url.searchParams.set("photo", "1");
+      if (profileData.updated_at) {
+        url.searchParams.set("v", profileData.updated_at);
+      }
+      return url.href;
+    }
+
+    let serverProfile = null;
+    try {
+      const response = await fetch(profileApiUrl, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Accept": "application/json" }
+      });
+      const data = await response.json();
+      if (response.ok && data?.success && data.profile) {
+        serverProfile = data.profile;
+        setAuthenticatedProfile(serverProfile);
+      } else {
+        console.warn("ECOSORT: Profil database gagal dimuat.");
+      }
+    } catch (error) {
+      console.warn("ECOSORT: Profil database gagal dimuat.", error);
+    }
+
+    const PAGE_ROUTES = {
+      User: {
+        dashboard: "./user-dashboard.html",
+        classify: "./user-classification.html",
+        history: "./user-history.html",
+        map: "../map.html",
+        game: "./user-game.html",
+        profile: "./user-profile.html",
+        settings: "../settings.html"
+      },
+
+      "Sub Admin": {
+        dashboard: "../subadmin/subadmin-dashboard.html",
+        waste: "../subadmin/subadmin-waste.html",
+        guides: "../subadmin/subadmin-guides.html",
+        map: "../map.html",
+        reports: "../reports.html",
+        profile: "./user-profile.html",
+        settings: "../settings.html"
+      },
+
+      "Super Admin": {
+        dashboard: "../superadmin/superadmin-dashboard.html",
+        users: "../superadmin/superadmin-users.html",
+        activity: "../superadmin/superadmin-activity.html",
+        waste: "../superadmin/superadmin-waste-page.html",
+        guides: "../superadmin/superadmin-guides-page.html",
+        dataset: "../superadmin/superadmin-dataset-page.html",
+        model: "../superadmin/superadmin-model-page.html",
+        map: "../map.html",
+        reports: "../reports.html",
+        profile: "./user-profile.html",
+        settings: "../settings.html"
+      }
+    };
+
+    let activeTab = 0;
+    let sidebarOpen = false;
+    let toastTimer = null;
+    let removeHeaderEvents = () => {};
+    let confirmLogout = false;
+    let pendingPhoto = null;
+    let pendingPhotoUrl = "";
+    let activityFilter = "all";
+    let activityShown = ACTIVITY_PAGE_SIZE;
+    let activityItems = [];
+    let activityLoading = true;
+    let activityError = "";
+
+    function escapeHTML(value = "") {
+      return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+      })[char]);
+    }
+
+    const storedProfile = readLocal("profile", {});
+    const storedProfileOwner = String(
+      readLocal("profile-owner", "") || ""
+    ).trim().toLowerCase();
+
+    const storedMatches =
+      storedProfile &&
+      typeof storedProfile === "object" &&
+      !Array.isArray(storedProfile) &&
+      (
+        storedProfileOwner === normalizedEmail ||
+        (
+          !storedProfileOwner &&
+          String(storedProfile.email || "").trim().toLowerCase() === normalizedEmail
+        )
+      );
+
+    const legacyPhoto = storedMatches &&
+      typeof storedProfile.photo === "string" &&
+      storedProfile.photo.startsWith("data:image/")
+        ? storedProfile.photo
+        : "";
+    let removeLegacyPhotoCache = Boolean(serverProfile?.has_photo);
+
+    const defaultProfile = {
+      name: serverProfile?.name || session.name || "",
+      registered_name: serverProfile?.registered_name || session.name || "",
+      email: serverProfile?.email || session.email || "",
+      phone: storedMatches ? String(storedProfile.phone || "") : "",
+      city: storedMatches ? String(storedProfile.city || "") : "",
+      photo: profilePhotoUrl(serverProfile) || legacyPhoto
+    };
+
+    let profile = { ...defaultProfile };
+
+    function navigate(page) {
+      if (!allowedPages.has(page)) {
+        showToast("Halaman tidak tersedia untuk akun ini.", "error");
+        return false;
+      }
+
+      const destination = PAGE_ROUTES[role]?.[page];
+      if (!destination) return false;
+
+      const target = new URL(destination, window.location.href);
+      target.hash = `app/${page}`;
+      window.location.assign(target.href);
+
+      return true;
+    }
+
+    function getInitials(name) {
+      return String(name || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(part => part[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase() || "U";
+    }
+
+    function getSafePhoto() {
+      if (typeof profile.photo !== "string") return "";
+      return profile.photo.startsWith("blob:") ||
+        profile.photo.startsWith(`${profileApiUrl.href}?photo=1`) ||
+        profile.photo.startsWith("data:image/")
+          ? profile.photo
+          : "";
+    }
+
+    function persistLocalProfile() {
+      const current = readLocal("profile", {});
+      const owner = String(readLocal("profile-owner", "") || "")
+        .trim()
+        .toLowerCase();
+      const sameOwner = current &&
+        typeof current === "object" &&
+        !Array.isArray(current) &&
+        (
+          owner === normalizedEmail ||
+          (!owner && String(current.email || "").trim().toLowerCase() === normalizedEmail)
+        );
+      const cached = sameOwner ? { ...current } : {};
+
+      delete cached.name;
+      delete cached.email;
+      if (removeLegacyPhotoCache) delete cached.photo;
+      writeLocal("profile", {
+        ...cached,
+        phone: profile.phone,
+        city: profile.city
+      });
+      writeLocal("profile-owner", normalizedEmail);
+    }
+
+    function updateProfileField(field, value) {
+      profile = {
+        ...profile,
+        [field]: value
+      };
+
+      persistLocalProfile();
+      updateProfileBanner();
+    }
+
+    function renderAvatar() {
+      const photo = getSafePhoto();
+
+      if (photo) {
+        return `
+          <img
+            id="profile-avatar"
+            class="large-avatar profile-photo"
+            src="${escapeHTML(photo)}"
+            alt="Foto profil"
+          >
+        `;
+      }
+
+      return `
+        <span id="profile-avatar" class="large-avatar">
+          ${escapeHTML(getInitials(profile.name))}
+        </span>
+      `;
+    }
+
+    function updateProfileBanner() {
+      const heading = root.querySelector(".profile-banner h3");
+      const avatar = root.querySelector(".profile-banner #profile-avatar");
+
+      if (heading) heading.textContent = profile.name;
+      if (avatar) avatar.outerHTML = renderAvatar();
+
+      // Sinkronkan avatar di chip profil pada header
+      const chipAvatar = root.querySelector(".profile-chip .avatar");
+      const chipName = root.querySelector(".profile-chip b");
+      const photo = getSafePhoto();
+
+      if (chipName) chipName.textContent = profile.name;
+
+      if (chipAvatar) {
+        chipAvatar.classList.toggle("has-photo", Boolean(photo));
+
+        if (photo) {
+          chipAvatar.innerHTML = `<img src="${escapeHTML(photo)}" alt="">`;
+        } else {
+          chipAvatar.textContent = getInitials(profile.name);
+        }
+      }
+    }
+
+    function handleProfilePhotoError(event) {
+      if (role !== "User" && role !== "Sub Admin") return;
+
+      const image = event.target;
+      if (
+        !(image instanceof HTMLImageElement) ||
+        image.id !== "profile-avatar" ||
+        !image.classList.contains("profile-photo")
+      ) {
+        return;
+      }
+
+      console.warn("ECOSORT: Foto profil halaman gagal dimuat.");
+
+      if (legacyPhoto && image.getAttribute("src") !== legacyPhoto) {
+        image.src = legacyPhoto;
+        return;
+      }
+
+      const fallback = document.createElement("span");
+      fallback.id = "profile-avatar";
+      fallback.className = "large-avatar";
+      fallback.textContent = getInitials(profile.name);
+      image.replaceWith(fallback);
+    }
+
+    function showToast(message, tone = "success") {
+      showSharedToast(message, tone);
+    }
+
+    function renderProfileField({
+      field,
+      label,
+      placeholder,
+      type = "text",
+      value,
+      autoComplete = "off",
+      readOnly = false
+    }) {
+      return `
+        <label class="field">
+          <span>${escapeHTML(label)}</span>
+          <div class="input-wrap">
+            <input
+              type="${escapeHTML(type)}"
+              placeholder="${escapeHTML(placeholder)}"
+              value="${escapeHTML(value || "")}"
+              data-profile-field="${escapeHTML(field)}"
+              autocomplete="${escapeHTML(autoComplete)}"
+              ${readOnly ? "readonly" : ""}
+            >
+          </div>
+        </label>
+      `;
+    }
+
+    function renderPasswordField({
+      field,
+      label,
+      placeholder,
+      value = ""
+    }) {
+      return `
+        <label class="field">
+          <span>${escapeHTML(label)}</span>
+          <div class="input-wrap">
+            <input
+              type="password"
+              placeholder="${escapeHTML(placeholder)}"
+              value="${escapeHTML(value)}"
+              data-password-field="${escapeHTML(field)}"
+              autocomplete="off"
+            >
+          </div>
+        </label>
+      `;
+    }
+
+    function renderProfileBanner() {
+      return `
+        <section class="panel profile-banner profile-banner-top" aria-label="Foto profil">
+          ${renderAvatar()}
+
+          <div>
+            <h3>${escapeHTML(profile.name)}</h3>
+            <p>${escapeHTML(role)}</p>
+            <p
+              id="photo-pending-hint"
+              class="photo-pending-hint"
+              ${pendingPhoto ? "" : "hidden"}
+            >
+              Foto baru dipilih. Klik "Simpan perubahan" untuk menerapkannya.
+            </p>
+          </div>
+
+          <input
+            id="profile-photo-input"
+            class="sr-only"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+          >
+
+          <button
+            type="button"
+            class="btn btn-outline"
+            data-action="choose-photo"
+          >
+            Ganti foto
+          </button>
+        </section>
+      `;
+    }
+
+    function renderPersonalInformation() {
+      return `
+        <div class="form-grid">
+          ${renderProfileField({
+            field: "name",
+            label: "Nama lengkap",
+            placeholder: "Nama lengkap",
+            value: profile.name,
+            autoComplete: "name"
+          })}
+
+          ${renderProfileField({
+            field: "email",
+            label: "Alamat email",
+            placeholder: "nama@email.com",
+            type: "email",
+            value: profile.email,
+            autoComplete: "email"
+          })}
+
+          ${renderProfileField({
+            field: "phone",
+            label: "Nomor telepon",
+            placeholder: "+62 812 3456 7890",
+            value: profile.phone,
+            autoComplete: "tel"
+          })}
+
+          ${renderProfileField({
+            field: "city",
+            label: "Kota",
+            placeholder: "Gorontalo",
+            value: profile.city,
+            autoComplete: "address-level2"
+          })}
+        </div>
+
+        <div class="settings-actions settings-actions-split">
+          <button
+            type="button"
+            class="btn btn-danger"
+            data-action="reset-profile"
+          >
+            Hapus profil
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-primary"
+            data-action="save-profile"
+          >
+            ${icon("check", 17)}
+            Simpan perubahan
+          </button>
+        </div>
+      `;
+    }
+
+    function renderPasswordSettings() {
+      return `
+        <div class="panel-head">
+          <div>
+            <h3>Ubah kata sandi</h3>
+            <p>Kata sandi akun akan langsung diganti dan dipakai saat masuk berikutnya.</p>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          ${renderPasswordField({
+            field: "current",
+            label: "Kata sandi saat ini",
+            placeholder: "Minimal 8 karakter"
+          })}
+
+          <span></span>
+
+          ${renderPasswordField({
+            field: "next",
+            label: "Kata sandi baru",
+            placeholder: "Minimal 8 karakter"
+          })}
+
+          ${renderPasswordField({
+            field: "confirm",
+            label: "Konfirmasi kata sandi",
+            placeholder: "Ulangi kata sandi baru"
+          })}
+        </div>
+
+        <div class="settings-actions">
+          <button
+            type="button"
+            class="btn btn-primary"
+            data-action="validate-password"
+          >
+            ${icon("check", 17)}
+            Ubah kata sandi
+          </button>
+        </div>
+      `;
+    }
+
+    function renderAccountActivity() {
+      if (activityLoading) {
+        return `
+          <div class="panel-head">
+            <div><h3>Aktivitas akun</h3><p>Memuat aktivitas akun dari server...</p></div>
+          </div>
+        `;
+      }
+
+      if (activityError) {
+        return `
+          <div class="panel-head">
+            <div><h3>Aktivitas akun</h3><p>Aktivitas akun tidak dapat dimuat.</p></div>
+          </div>
+          <div class="act-empty">
+            <b>Gagal memuat aktivitas</b>
+            <span>${escapeHTML(activityError)}</span>
+            <button type="button" class="btn btn-outline" data-action="activity-retry">Coba lagi</button>
+          </div>
+        `;
+      }
+
+      return renderActivityPanel({
+        role,
+        items: activityItems,
+        filter: activityFilter,
+        shown: activityShown,
+        allowClear: false
+      });
+    }
+
+    async function loadAccountActivity() {
+      activityLoading = true;
+      activityError = "";
+
+      try {
+        const response = await fetch("../../api/activity.php", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Accept": "application/json" }
+        });
+        const data = await response.json();
+
+        if (!response.ok || !data.success || !Array.isArray(data.activities)) {
+          throw new Error(data.message || "Aktivitas akun gagal dimuat.");
+        }
+
+        activityItems = data.activities;
+      } catch (error) {
+        activityError = error instanceof Error
+          ? error.message
+          : "Terjadi kesalahan saat memuat aktivitas.";
+        console.error("ECOSORT: Aktivitas akun gagal dimuat.", error);
+      } finally {
+        activityLoading = false;
+        if (activeTab === 2) renderProfileTab();
+      }
+    }
+
+    function renderProfileTab() {
+      root.querySelectorAll("[data-profile-tab]").forEach(button => {
+        const index = Number(button.dataset.profileTab);
+        button.classList.toggle("active", index === activeTab);
+        button.setAttribute("aria-selected", String(index === activeTab));
+      });
+
+      const panel = root.querySelector(".settings-card");
+      if (!panel) return;
+
+      if (activeTab === 0) {
+        panel.innerHTML = renderPersonalInformation();
+      } else if (activeTab === 1) {
+        panel.innerHTML = renderPasswordSettings();
+      } else {
+        panel.innerHTML = renderAccountActivity();
+      }
+    }
+
+    async function saveProfile() {
+      root.querySelectorAll("[data-profile-field]").forEach(input => {
+        profile = {
+          ...profile,
+          [input.dataset.profileField]: input.value
+        };
+      });
+
+      if (
+        String(profile.name || "").trim().length < 3 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+          String(profile.email || "").trim()
+        )
+      ) {
+        showToast("Periksa nama dan alamat email sebelum menyimpan.", "error");
+        return;
+      }
+
+      profile.name = String(profile.name).trim();
+      profile.email = serverProfile?.email || session.email;
+      let photoFile = pendingPhoto;
+      if (!photoFile && !serverProfile?.has_photo) {
+        photoFile = await getLegacyPhotoFile();
+      }
+      const hasNewPhoto = photoFile instanceof File;
+
+      try {
+        const request = hasNewPhoto
+          ? (() => {
+              const formData = new FormData();
+              formData.append("photo", photoFile);
+              formData.append("name", profile.name);
+              return fetch(profileApiUrl, {
+                method: "POST",
+                credentials: "same-origin",
+                cache: "no-store",
+                headers: { "Accept": "application/json" },
+                body: formData
+              });
+            })()
+          : fetch(profileApiUrl, {
+              method: "PUT",
+              credentials: "same-origin",
+              headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+              },
+              body: JSON.stringify({ name: profile.name })
+            });
+        const response = await request;
+        const data = await response.json();
+
+        if (!response.ok || !data?.success || !data.profile) {
+          throw new Error(data?.message || "Profil gagal disimpan.");
+        }
+
+        const savedPhotoUrl = profilePhotoUrl(data.profile);
+        const serverHasPhoto = Boolean(data.profile.has_photo && savedPhotoUrl);
+        if (hasNewPhoto && !serverHasPhoto) {
+          throw new Error("Foto profil belum tersimpan di server.");
+        }
+
+        serverProfile = data.profile;
+        removeLegacyPhotoCache = serverHasPhoto;
+        profile = {
+          ...profile,
+          name: data.profile.name,
+          registered_name: data.profile.registered_name,
+          email: data.profile.email,
+          photo: serverHasPhoto
+            ? (hasNewPhoto || !profile.photo ? savedPhotoUrl : profile.photo)
+            : (legacyPhoto || profile.photo)
+        };
+        setAuthenticatedProfile(data.profile);
+        persistLocalProfile();
+      } catch (error) {
+        console.error("ECOSORT: API profil gagal.", error);
+        showToast(error.message || "Profil gagal disimpan.", "error");
+        return;
+      }
+
+      if (hasNewPhoto) {
+        pendingPhoto = null;
+        if (pendingPhotoUrl) URL.revokeObjectURL(pendingPhotoUrl);
+        pendingPhotoUrl = "";
+        const hint = root.querySelector("#photo-pending-hint");
+        if (hint) hint.hidden = true;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      logActivity({
+        type: "profile",
+        title: "Profil diperbarui",
+        detail: hasNewPhoto
+          ? "Informasi pribadi dan foto profil diubah"
+          : "Informasi pribadi diubah"
+      });
+
+      root.querySelectorAll('[data-profile-field="name"], [data-profile-field="email"]')
+        .forEach(input => {
+          input.value = input.dataset.profileField === "name"
+            ? profile.name
+            : profile.email;
+        });
+      updateProfileBanner();
+      showToast("Profil berhasil disimpan.");
+    }
+
+    // Hapus profil = kembalikan profil ke kondisi default.
+    // Yang direset: foto, nomor telepon, kota, dan nama (kembali ke nama
+    // saat registrasi). Akun, email, peran, kata sandi, dan riwayat
+    // klasifikasi TIDAK dihapus.
+    async function resetProfileToDefault() {
+      const confirmed = await confirmDialog({
+        title: "Hapus profil?",
+        message:
+          "Foto, nomor telepon, kota, dan nama akan dikembalikan ke pengaturan awal. " +
+          "Akun Anda tidak dihapus dan Anda tetap bisa masuk seperti biasa.",
+        confirmText: "Ya, hapus profil",
+        symbol: "!"
+      });
+
+      if (!confirmed) return;
+
+      try {
+        const response = await fetch(profileApiUrl, {
+          method: "DELETE",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+          },
+          body: JSON.stringify({ restore_name: true })
+        });
+        const data = await response.json();
+        if (!response.ok || !data?.success || !data.profile) {
+          throw new Error(data?.message || "Profil gagal dihapus.");
+        }
+
+        if (pendingPhotoUrl) URL.revokeObjectURL(pendingPhotoUrl);
+        pendingPhoto = null;
+        pendingPhotoUrl = "";
+        serverProfile = data.profile;
+        removeLegacyPhotoCache = true;
+        profile = {
+          ...defaultProfile,
+          name: data.profile.name,
+          registered_name: data.profile.registered_name,
+          email: data.profile.email,
+          phone: "",
+          city: "",
+          photo: ""
+        };
+        setAuthenticatedProfile(data.profile);
+        persistLocalProfile();
+      } catch (error) {
+        console.error("ECOSORT: Gagal menghapus profil.", error);
+        showToast(error.message || "Profil gagal dihapus.", "error");
+        return;
+      }
+
+      logActivity({
+        type: "profile",
+        title: "Profil dihapus",
+        detail: "Profil dikembalikan ke pengaturan awal"
+      });
+
+      const hint = root.querySelector("#photo-pending-hint");
+      if (hint) hint.hidden = true;
+
+      renderProfileTab();
+      updateProfileBanner();
+      showToast("Profil dikembalikan ke pengaturan awal.");
+    }
+
+    async function changePassword() {
+      const read = field =>
+        root.querySelector(`[data-password-field="${field}"]`)?.value || "";
+
+      const current = read("current");
+      const next = read("next");
+      const confirm = read("confirm");
+
+      const button = root.querySelector('[data-action="validate-password"]');
+      if (button?.disabled) return;
+      if (button) button.disabled = true;
+
+      let result;
+
+      try {
+        result = await changeAccountPassword({
+          email: sessionEmail,
+          currentPassword: current,
+          newPassword: next,
+          confirmPassword: confirm
+        });
+      } finally {
+        if (button) button.disabled = false;
+      }
+
+      if (!result.success) {
+        const firstError =
+          result.errors?.current ||
+          result.errors?.next ||
+          result.errors?.confirm ||
+          result.message ||
+          "Kata sandi gagal diubah.";
+
+        showToast(firstError, "error");
+        return;
+      }
+
+      root.querySelectorAll("[data-password-field]").forEach(input => {
+        input.value = "";
+      });
+
+      showToast(result.message);
+    }
+
+    function uploadPhoto(file) {
+      if (!file) return;
+
+      if (
+        !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+        file.size < 1 ||
+        file.size > 2 * 1024 * 1024
+      ) {
+        showToast("Gunakan gambar JPEG, PNG, atau WebP maksimal 2 MB.", "error");
+        return;
+      }
+
+      if (pendingPhotoUrl) URL.revokeObjectURL(pendingPhotoUrl);
+      pendingPhoto = file;
+      pendingPhotoUrl = URL.createObjectURL(file);
+      profile.photo = pendingPhotoUrl;
+
+      const hint = root.querySelector("#photo-pending-hint");
+      if (hint) hint.hidden = false;
+
+      updateProfileBanner();
+      showToast(
+        'Foto dipilih. Klik "Simpan perubahan" untuk menerapkannya.',
+        "info"
+      );
+    }
+
+    async function getLegacyPhotoFile() {
+      if (serverProfile?.has_photo || !legacyPhoto) return null;
+      try {
+        const blob = await fetch(legacyPhoto).then(response => response.blob());
+        if (
+          blob.size < 1 ||
+          blob.size > 2 * 1024 * 1024 ||
+          !["image/jpeg", "image/png", "image/webp"].includes(blob.type)
+        ) {
+          return null;
+        }
+
+        const extension = blob.type === "image/jpeg"
+          ? "jpg"
+          : blob.type === "image/png" ? "png" : "webp";
+        return new File([blob], `profile.${extension}`, { type: blob.type });
+      } catch (error) {
+        console.warn("ECOSORT: Foto profil lama tidak dapat dibaca.", error);
+        return null;
+      }
+    }
+
+    function setSidebarOpen(open) {
+      sidebarOpen = Boolean(open);
+
+      const sidebar = root.querySelector(".sidebar");
+      const overlay = root.querySelector(".side-overlay");
+
+      sidebar?.classList.toggle("sidebar-open", sidebarOpen);
+      if (overlay) overlay.hidden = !sidebarOpen;
+    }
+
+    function renderLogoutModal() {
+      const modalRoot = root.querySelector("#modal-root");
+      if (!modalRoot) return;
+
+      modalRoot.innerHTML = confirmLogout ? `
+        <div
+          class="modal-backdrop"
+          data-action="close-logout-backdrop"
+          role="presentation"
+        >
+          <form
+            class="modal"
+            data-form="logout"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="logout-modal-title"
+            novalidate
+          >
+            <div class="modal-head">
+              <div class="delete-icon">
+                ${icon("waste")}
+                <h3 id="logout-modal-title">Keluar dari EcoSort?</h3>
+                <p>
+                  Tindakan ini tidak dapat dibatalkan.
+                  Data akan dihapus dari penyimpanan lokal.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                data-action="cancel-logout"
+                aria-label="Tutup modal"
+              >
+                ${icon("close")}
+              </button>
+            </div>
+
+            <div class="modal-actions">
+              <button
+                type="button"
+                class="btn btn-outline"
+                data-action="cancel-logout"
+              >
+                Batal
+              </button>
+
+              <button type="submit" class="btn btn-danger">
+                Ya, keluar
+              </button>
+            </div>
+          </form>
+        </div>
+      ` : "";
+
+      if (confirmLogout) {
+        modalRoot.querySelector('[data-action="cancel-logout"]')?.focus();
+      }
+    }
+
+    async function handleLogout() {
+      const confirmed = await confirmLogoutDialog();
+      if (!confirmed) return;
+
+      if (logout()) {
+        window.location.assign("../landing.html");
+      } else {
+        showToast("Gagal keluar dari akun.", "error");
+      }
+    }
+
+    function confirmLogoutAction() {
+      confirmLogout = false;
+
+      if (!logout()) {
+        renderLogoutModal();
+        showToast("Gagal mengakhiri sesi.", "error");
+        return;
+      }
+
+      window.location.assign("../landing.html");
+    }
+
+    function renderApplication() {
+      const tabs = [
+        "Informasi pribadi",
+        "Kata sandi",
+        "Aktivitas akun"
+      ];
+
+      root.innerHTML = `
+        <div class="app-shell">
+          ${renderSidebar({
+            role,
+            page: "profile",
+            open: sidebarOpen
+          })}
+
+          <div class="app-main">
+            ${renderHeader({ role })}
+
+            <main>
+              <div class="page-title">
+                <div>
+                  <h1>Profil Saya</h1>
+                  <p>Kelola informasi pribadi dan keamanan akun Anda.</p>
+                </div>
+              </div>
+
+              ${renderProfileBanner()}
+
+              <div class="settings-layout">
+                <nav
+                  class="settings-nav"
+                  aria-label="Navigasi profil"
+                  role="tablist"
+                >
+                  ${tabs.map((label, index) => `
+                    <button
+                      type="button"
+                      class="${index === activeTab ? "active" : ""}"
+                      data-profile-tab="${index}"
+                      role="tab"
+                      aria-selected="${index === activeTab}"
+                    >
+                      ${escapeHTML(label)}
+                      ${icon("chevron", 15)}
+                    </button>
+                  `).join("")}
+                </nav>
+
+                <section
+                  class="panel settings-card"
+                  role="tabpanel"
+                ></section>
+              </div>
+            </main>
+          </div>
+
+          <div
+            class="side-overlay"
+            data-action="close-overlay"
+            hidden
+          ></div>
+        </div>
+
+        <div id="modal-root"></div>
+        <div id="toast-root"></div>
+      `;
+
+      bindSidebar(root.querySelector(".sidebar"), {
+        setPage: navigate,
+        setOpen: setSidebarOpen,
+        onLogout: handleLogout
+      });
+
+      root.querySelector(".side-overlay")?.addEventListener(
+        "click",
+        () => setSidebarOpen(false)
+      );
+
+      removeHeaderEvents = bindHeader(
+        root.querySelector(".app-header"),
+        {
+          role,
+          onMenu: () => setSidebarOpen(true),
+          onNavigate: navigate
+        }
+      );
+
+      renderProfileTab();
+      updateProfileBanner();
+    }
+
+    function handleProfileInput(event) {
+      const input = event.target.closest("[data-profile-field]");
+      if (!input) return;
+      updateProfileField(input.dataset.profileField, input.value);
+    }
+
+    function handleRootChange(event) {
+      const input = event.target;
+      if (input.id !== "profile-photo-input") return;
+      uploadPhoto(input.files?.[0]);
+      input.value = "";
+    }
+
+    function handleRootClick(event) {
+      const tabButton = event.target.closest("[data-profile-tab]");
+
+      if (tabButton) {
+        activeTab = Number(tabButton.dataset.profileTab);
+        activityFilter = "all";
+        activityShown = ACTIVITY_PAGE_SIZE;
+        renderProfileTab();
+        return;
+      }
+
+      const action = event.target.closest("[data-action]");
+      if (!action || !root.contains(action)) return;
+
+      switch (action.dataset.action) {
+        case "choose-photo":
+          root.querySelector("#profile-photo-input")?.click();
+          break;
+
+        case "save-profile":
+          saveProfile();
+          break;
+
+        case "reset-profile":
+          resetProfileToDefault();
+          break;
+
+        case "validate-password":
+          changePassword();
+          break;
+
+        case "activity-filter":
+          activityFilter = action.dataset.filter || "all";
+          activityShown = ACTIVITY_PAGE_SIZE;
+          renderProfileTab();
+          break;
+
+        case "activity-more":
+          activityShown += ACTIVITY_PAGE_SIZE;
+          renderProfileTab();
+          break;
+
+        case "activity-retry":
+          loadAccountActivity();
+          break;
+
+        case "dismiss-toast": {
+          const container = root.querySelector("#toast-root");
+          if (container) container.innerHTML = "";
+
+          if (toastTimer) {
+            window.clearTimeout(toastTimer);
+            toastTimer = null;
+          }
+          break;
+        }
+
+        case "close-overlay":
+          setSidebarOpen(false);
+          break;
+
+        case "cancel-logout":
+          confirmLogout = false;
+          renderLogoutModal();
+          break;
+
+        case "close-logout-backdrop":
+          if (event.target === action) {
+            confirmLogout = false;
+            renderLogoutModal();
+          }
+          break;
+      }
+    }
+
+    function handleRootSubmit(event) {
+      const form = event.target.closest('[data-form="logout"]');
+      if (!form || !root.contains(form)) return;
+
+      event.preventDefault();
+      confirmLogoutAction();
+    }
+
+    function handleKeydown(event) {
+      if (event.key === "Escape" && confirmLogout) {
+        confirmLogout = false;
+        renderLogoutModal();
+      }
+    }
+
+    root.addEventListener("input", handleProfileInput);
+    root.addEventListener("change", handleRootChange);
+    root.addEventListener("click", handleRootClick);
+    root.addEventListener("submit", handleRootSubmit);
+    root.addEventListener("error", handleProfilePhotoError, true);
+
+    window.addEventListener("keydown", handleKeydown);
+
+    const requestedPage = pageFromHash();
+
+    if (requestedPage && requestedPage !== "profile") {
+      if (!navigate(requestedPage)) {
+        window.history.replaceState(null, "", "#app/profile");
+        renderApplication();
+      }
+    } else {
+      if (!requestedPage) {
+        window.history.replaceState(null, "", "#app/profile");
+      }
+      renderApplication();
+      loadAccountActivity();
+    }
+
+    window.addEventListener("pagehide", () => {
+      removeHeaderEvents();
+      root.removeEventListener("error", handleProfilePhotoError, true);
+      window.removeEventListener("keydown", handleKeydown);
+      if (toastTimer) window.clearTimeout(toastTimer);
+      if (pendingPhotoUrl) URL.revokeObjectURL(pendingPhotoUrl);
+    }, { once: true });
+  </script>
+</body>
+</html>

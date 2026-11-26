@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#166534">
+  <meta name="description" content="Pengaturan akun, preferensi notifikasi, dan aktivitas admin EcoSort.">
+  <title>Pengaturan | EcoSort</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/icon/favicon.svg?v=2">
+  <link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+  <div id="app-root"></div>
+  <noscript>Aktifkan JavaScript untuk menggunakan EcoSort.</noscript>
+
+  <script type="module">
+    import { showToast as showSharedToast, confirmLogout } from "../js/components/feedback.js";
+    import { mountCustomSelects } from "../js/components/custom-select.js";
+    import { logout } from "../js/core/auth.js?v=20261117-identity-refresh-2";
+    import { readLocal, writeLocal, clearPrototypeData as clearLocalData } from "../js/core/database.js";
+    import { pruneNonAdminActivities } from "../js/core/activity.js";
+    import {
+      ADMIN_ACTIVITY_DEFAULT_STATE,
+      ADMIN_ACTIVITY_PAGE_SIZE,
+      renderAdminActivityPage,
+      renderAdminActivityResults,
+      renderAdminActivityToolbar
+    } from "../js/core/admin-activity-view.js";
+    import { allowedPagesForRole, pageFromHash } from "../js/core/router.js";
+    import { renderSidebar, bindSidebar, renderHeader, bindHeader } from "../js/core/layout.js?v=20261117-identity-refresh-2";
+    import { icon } from "../js/core/icons.js";
+
+    let session = null;
+
+    try {
+      const response = await fetch(
+        "../api/auth/check-session.php",
+        {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            "Accept": "application/json"
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok && data.success && data.user) {
+        session = data.user;
+      }
+    } catch (error) {
+      console.error("ECOSORT: Gagal memeriksa PHP Session.", error);
+    }
+
+    if (!session) {
+      window.location.replace("./login.html");
+      throw new Error("ECOSORT: Session tidak ditemukan.");
+    }
+
+    const role = session.role;
+    const allowedPages = allowedPagesForRole(role);
+
+    // Tab "Aktivitas Admin" (indeks 2) hanya untuk Super Admin
+    const isSuperAdmin = role === "Super Admin";
+    const ACTIVITY_TAB = 2;
+
+    if (!allowedPages.has("settings")) {
+      const homes = {
+        User: "./user/user-dashboard.html",
+        "Sub Admin": "./subadmin/subadmin-dashboard.html",
+        "Super Admin": "./superadmin/superadmin-dashboard.html"
+      };
+
+      window.location.replace(homes[role] || "./login.html");
+      throw new Error("ECOSORT: Halaman pengaturan tidak diizinkan.");
+    }
+
+    const root = document.getElementById("app-root");
+    if (!root) throw new Error("ECOSORT: App root tidak ditemukan.");
+
+   
+    const PAGE_ROUTES = {
+
+    "User": {
+        dashboard: "./user/user-dashboard.html",
+        classify: "./user/user-classification.html",
+        history: "./user/user-history.html",
+        map: "./map.html",
+        game: "./user/user-game.html",
+        profile: "./user/user-profile.html",
+        settings: "./settings.html"
+    },
+
+    "Sub Admin": {
+        dashboard: "./subadmin/subadmin-dashboard.html",
+        waste: "./subadmin/subadmin-waste.html",
+        guides: "./subadmin/subadmin-guides.html",
+        map: "./map.html",
+        reports: "./reports.html",
+        profile: "./user/user-profile.html",
+        settings: "./settings.html"
+    },
+
+    "Super Admin": {
+        dashboard: "./superadmin/superadmin-dashboard.html",
+        users: "./superadmin/superadmin-users.html",
+        activity: "./superadmin/superadmin-activity.html",
+        waste: "./superadmin/superadmin-waste-page.html",
+        guides: "./superadmin/superadmin-guides-page.html",
+        dataset: "./superadmin/superadmin-dataset-page.html",
+        model: "./superadmin/superadmin-model-page.html",
+        map: "./map.html",
+        reports: "./reports.html",
+        profile: "./user/user-profile.html",
+        settings: "./settings.html"
+    }
+
+    };
+
+    const DEFAULT_PREFERENCES = {
+      classification: true,
+      tips: true,
+      system: false
+    };
+
+    const PREFERENCES_KEY = "preferences";
+    const legacyPreferencesKey =
+      `preferences:${String(session.email || "").trim().toLowerCase()}`;
+
+    function normalizePreferences(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return { ...DEFAULT_PREFERENCES };
+      }
+
+      return {
+        classification:
+          typeof value.classification === "boolean"
+            ? value.classification
+            : DEFAULT_PREFERENCES.classification,
+
+        tips:
+          typeof value.tips === "boolean"
+            ? value.tips
+            : DEFAULT_PREFERENCES.tips,
+
+        system:
+          typeof value.system === "boolean"
+            ? value.system
+            : DEFAULT_PREFERENCES.system
+      };
+    }
+
+    let preferences = { ...DEFAULT_PREFERENCES };
+
+    async function loadPreferences() {
+      try {
+        const response = await fetch("../api/preferences.php", {
+          method: "GET",
+          credentials: "same-origin",
+          headers: {
+            "Accept": "application/json"
+          }
+        });
+
+        const data = await response.json();
+
+        if (response.ok && data.success && data.preferences) {
+          preferences = normalizePreferences(data.preferences);
+          return;
+        }
+      } catch (error) {
+        console.warn("ECOSORT: Gagal memuat preferensi dari server; memakai nilai lokal.", error);
+      }
+
+      preferences = normalizePreferences(
+        readLocal(
+          PREFERENCES_KEY,
+          readLocal(legacyPreferencesKey, DEFAULT_PREFERENCES)
+        )
+      );
+    }
+
+    let activeTab = 0;
+    let sidebarOpen = false;
+    let modalAction = null;
+    let toastTimer = null;
+    let removeHeaderEvents = () => {};
+    let unmountSelects = () => {};
+
+    // Data aktivitas admin dimuat dari endpoint database saat tab dibuka.
+    let adminItems = [];
+    let adminAccounts = [];
+    let adminState = { ...ADMIN_ACTIVITY_DEFAULT_STATE };
+
+    async function loadAdminActivity() {
+      const response = await fetch("../api/activity.php", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Accept": "application/json" }
+      });
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error("Respons aktivitas tidak berisi JSON yang valid.");
+      }
+      if (!response.ok || !data?.success ||
+          !Array.isArray(data.activities) || !Array.isArray(data.accounts)) {
+        throw new Error(data?.message || "Aktivitas admin gagal dimuat.");
+      }
+      adminItems = data.activities;
+      adminAccounts = data.accounts;
+    }
+
+    function escapeHTML(value = "") {
+      return String(value).replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+      })[character]);
+    }
+
+    function navigate(page) {
+      if (!allowedPages.has(page)) {
+        showToast("Halaman tersebut tidak tersedia untuk peran ini.", "error");
+        return false;
+      }
+
+      const destination = PAGE_ROUTES[role]?.[page];
+
+      if (!destination) {
+        showToast("Rute halaman belum tersedia pada struktur proyek ini.", "error");
+        return false;
+      }
+
+      if (page === "settings") {
+        window.history.pushState(null, "", "#app/settings");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        setSidebarOpen(false);
+        return true;
+      }
+
+      const target = new URL(destination, window.location.href);
+      target.hash = `app/${page}`;
+      window.location.assign(target.href);
+
+      return true;
+    }
+
+    function showToast(message, tone = "success") {
+      showSharedToast(message, tone);
+    }
+
+    function renderToggle({ key, label, description }) {
+      const active = preferences[key];
+
+      return `
+        <button
+          type="button"
+          class="toggle-row"
+          role="switch"
+          aria-checked="${active}"
+          data-preference="${key}"
+        >
+          <span>
+            <b>${escapeHTML(label)}</b>
+            <small>${escapeHTML(description)}</small>
+          </span>
+
+          <i class="${active ? "on" : ""}" aria-hidden="true">
+            <em></em>
+          </i>
+        </button>
+      `;
+    }
+
+    function renderNotificationSettings() {
+      return `
+        <div class="panel-head">
+          <div>
+            <h3>Preferensi notifikasi</h3>
+            <p>Pilih informasi yang ingin Anda terima.</p>
+          </div>
+        </div>
+
+        ${renderToggle({
+          key: "classification",
+          label: "Hasil klasifikasi",
+          description: "Notifikasi saat hasil klasifikasi tersimpan."
+        })}
+
+        ${renderToggle({
+          key: "tips",
+          label: "Tips pengelolaan sampah",
+          description: "Saran dan edukasi pemilahan mingguan."
+        })}
+
+        ${renderToggle({
+          key: "system",
+          label: "Pembaruan sistem",
+          description: "Informasi perubahan fitur EcoSort."
+        })}
+      `;
+    }
+
+    function renderPrivacySettings() {
+      return `
+        <div class="panel-head">
+          <div>
+            <h3>Privasi &amp; keamanan</h3>
+            <p>Kelola data prototipe pada perangkat ini.</p>
+          </div>
+        </div>
+
+        <div class="privacy-card">
+          <div>
+            <b>Penyimpanan lokal</b>
+            <p>
+              Data CRUD dan riwayat
+              disimpan hanya di browser ini.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            class="btn btn-danger"
+            data-action="open-clear-modal"
+          >
+            <span>Hapus data lokal</span>
+          </button>
+        </div>
+      `;
+    }
+
+    function renderSettingsPanel() {
+      const panel = root.querySelector(".settings-card");
+      if (!panel) return;
+
+      unmountSelects();
+      unmountSelects = () => {};
+
+      const activityTab = isSuperAdmin && activeTab === ACTIVITY_TAB;
+      panel.classList.toggle("settings-card-activity", activityTab);
+
+      root.querySelectorAll("[data-settings-tab]").forEach(button => {
+        const selected =
+          Number(button.dataset.settingsTab) === activeTab;
+
+        button.classList.toggle("active", selected);
+        button.setAttribute("aria-selected", String(selected));
+      });
+
+      if (activityTab) {
+        panel.innerHTML = renderAdminActivityPage({
+          items: adminItems,
+          accounts: adminAccounts,
+          state: adminState,
+          withTitle: false
+        });
+
+        unmountSelects = mountCustomSelects(panel);
+        loadAdminActivity().then(() => {
+          if (isSuperAdmin && activeTab === ACTIVITY_TAB) {
+            renderAdminToolbar();
+            renderAdminResults();
+          }
+        }).catch(error => {
+          console.error("ECOSORT: Aktivitas admin gagal dimuat dari MySQL.", error);
+          if (activeTab === ACTIVITY_TAB) {
+            showToast(error.message || "Aktivitas admin gagal dimuat.", "error");
+          }
+        });
+        return;
+      }
+
+      panel.innerHTML = `
+        ${
+          activeTab === 0
+            ? renderNotificationSettings()
+            : renderPrivacySettings()
+        }
+
+        <div class="settings-actions">
+          <button
+            type="button"
+            class="btn btn-primary"
+            data-action="save-preferences"
+          >
+            <span>Simpan perubahan</span>
+          </button>
+        </div>
+      `;
+    }
+
+    /* AKTIVITAS ADMIN (tab Super Admin) */
+
+    function renderAdminResults() {
+      const target = root.querySelector("#admin-activity-results");
+      if (!target) return;
+
+      target.innerHTML = renderAdminActivityResults({
+        items: adminItems,
+        accounts: adminAccounts,
+        state: adminState
+      });
+    }
+
+    function renderAdminToolbar() {
+      const toolbar = root.querySelector(".act-toolbar");
+      if (!toolbar) return;
+
+      unmountSelects();
+
+      toolbar.outerHTML = renderAdminActivityToolbar({
+        items: adminItems,
+        accounts: adminAccounts,
+        state: adminState
+      });
+
+      unmountSelects = mountCustomSelects(
+        root.querySelector(".act-admin-panel")
+      );
+
+      // Pertahankan fokus pencarian setelah toolbar diganti
+      const input = root.querySelector('[data-input="query"]');
+      if (input && document.activeElement === document.body && adminState.query) {
+        input.focus();
+        input.setSelectionRange(adminState.query.length, adminState.query.length);
+      }
+    }
+
+    function handleAdminInput(event) {
+      if (!isSuperAdmin || event.target.dataset?.input !== "query") return;
+
+      const hadFilter = Boolean(adminState.query.trim());
+
+      adminState.query = event.target.value;
+      adminState.shown = ADMIN_ACTIVITY_PAGE_SIZE;
+
+      // Tombol reset hanya perlu dirender ulang saat statusnya berubah
+      if (hadFilter !== Boolean(adminState.query.trim())) {
+        renderAdminToolbar();
+      }
+
+      renderAdminResults();
+    }
+
+    function handleAdminChange(event) {
+      if (!isSuperAdmin) return;
+
+      const field = event.target.dataset?.input;
+
+      if (field === "role") {
+        adminState.role = event.target.value;
+        // Daftar akun mengikuti peran, jadi pilihan akun direset
+        adminState.account = "all";
+      } else if (field === "account") {
+        adminState.account = event.target.value;
+      } else {
+        return;
+      }
+
+      adminState.shown = ADMIN_ACTIVITY_PAGE_SIZE;
+      renderAdminToolbar();
+      renderAdminResults();
+    }
+
+    function setPreference(key) {
+      if (!Object.prototype.hasOwnProperty.call(DEFAULT_PREFERENCES, key)) {
+        return;
+      }
+
+      const previous = preferences;
+
+      preferences = {
+        ...preferences,
+        [key]: !preferences[key]
+      };
+
+      savePreferences().catch(() => {
+        preferences = previous;
+        renderSettingsPanel();
+      });
+
+      renderSettingsPanel();
+    }
+
+    async function savePreferences() {
+      try {
+        const response = await fetch("../api/preferences.php", {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+          },
+          body: JSON.stringify(preferences)
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || "Preferensi gagal disimpan.");
+        }
+
+        writeLocal(PREFERENCES_KEY, preferences);
+
+        showToast("Pengaturan berhasil disimpan.");
+      } catch (error) {
+        console.error("ECOSORT: Pengaturan gagal disimpan.", error);
+        showToast(error.message || "Pengaturan gagal disimpan.", "error");
+      }
+    }
+
+    function renderConfirmModal(title) {
+      const modalRoot = root.querySelector("#modal-root");
+      if (!modalRoot) return;
+
+      modalRoot.innerHTML = `
+        <div
+          class="modal-backdrop"
+          data-modal-backdrop
+          role="presentation"
+        >
+          <form
+            class="modal"
+            data-form="confirmation"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-title"
+            novalidate
+          >
+            <div class="modal-head">
+              <div class="delete-icon">
+                ${icon("waste")}
+                <h3 id="modal-title">${escapeHTML(title)}</h3>
+                <p>
+                  Tindakan ini tidak dapat dibatalkan.
+                  Data lokal seperti riwayat klasifikasi, data sampah, dan
+                  preferensi akan dihapus. Akun pengguna, sesi masuk, dan
+                  profil tidak ikut terhapus.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                data-action="close-modal"
+                aria-label="Tutup modal"
+              >
+                ${icon("close")}
+              </button>
+            </div>
+
+            <div class="modal-actions">
+              <button
+                type="button"
+                class="btn btn-outline"
+                data-action="close-modal"
+              >
+                <span>Batal</span>
+              </button>
+
+              <button type="submit" class="btn btn-danger">
+                <span>Ya, hapus</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      `;
+
+      const backdrop = modalRoot.querySelector("[data-modal-backdrop]");
+      const form = modalRoot.querySelector('[data-form="confirmation"]');
+
+      backdrop.addEventListener("mousedown", event => {
+        if (event.target === backdrop) closeModal();
+      });
+
+      form.addEventListener("mousedown", event => {
+        event.stopPropagation();
+      });
+
+      form.querySelector('[data-action="close-modal"]')?.focus();
+    }
+
+    function openModal(action, title) {
+      modalAction = action;
+      renderConfirmModal(title);
+    }
+
+    function closeModal() {
+      modalAction = null;
+
+      const modalRoot = root.querySelector("#modal-root");
+      if (modalRoot) modalRoot.innerHTML = "";
+    }
+
+    function clearPrototypeData() {
+      try {
+        // Akun pengguna (akun, sesi, daftar pengguna, profil) dipertahankan
+        clearLocalData();
+        pruneNonAdminActivities();
+
+        closeModal();
+        showToast("Data lokal berhasil dihapus. Akun pengguna tidak ikut terhapus.");
+
+        window.setTimeout(() => {
+          window.location.reload();
+        }, 500);
+      } catch (error) {
+        console.error("ECOSORT: Penghapusan data gagal.", error);
+        closeModal();
+        showToast("Data lokal gagal dihapus.", "error");
+      }
+    }
+
+    function confirmModalAction() {
+      const action = modalAction;
+
+      if (action === "clear") {
+        clearPrototypeData();
+        return;
+      }
+
+      if (action === "logout") {
+        closeModal();
+
+        if (logout()) {
+          window.location.assign("./landing.html");
+        } else {
+          showToast("Gagal mengakhiri sesi.", "error");
+        }
+      }
+    }
+
+    function setSidebarOpen(open) {
+      sidebarOpen = Boolean(open);
+
+      const sidebar = root.querySelector(".sidebar");
+      const overlay = root.querySelector(".side-overlay");
+
+      sidebar?.classList.toggle("sidebar-open", sidebarOpen);
+
+      if (overlay) {
+        overlay.style.display = sidebarOpen ? "block" : "none";
+        overlay.setAttribute("aria-hidden", String(!sidebarOpen));
+      }
+    }
+
+    async function handleLogout() {
+      const confirmed = await confirmLogout();
+      if (!confirmed) return;
+
+      if (logout()) {
+        window.location.assign("./landing.html");
+      } else {
+        showToast("Gagal keluar dari akun.", "error");
+      }
+    }
+
+    function handleClick(event) {
+      const tabButton = event.target.closest("[data-settings-tab]");
+
+      if (tabButton) {
+        activeTab = Number(tabButton.dataset.settingsTab);
+        renderSettingsPanel();
+        return;
+      }
+
+      const toggle = event.target.closest("[data-preference]");
+
+      if (toggle) {
+        setPreference(toggle.dataset.preference);
+        return;
+      }
+
+      const action = event.target.closest("[data-action]");
+      if (!action || !root.contains(action)) return;
+
+      switch (action.dataset.action) {
+        case "save-preferences":
+          savePreferences();
+          break;
+
+        case "open-clear-modal":
+          openModal("clear", "Hapus data lokal?");
+          break;
+
+        case "close-modal":
+          closeModal();
+          break;
+
+        case "dismiss-toast": {
+          const toastRoot = root.querySelector("#toast-root");
+          if (toastRoot) toastRoot.innerHTML = "";
+
+          if (toastTimer) {
+            window.clearTimeout(toastTimer);
+            toastTimer = null;
+          }
+          break;
+        }
+
+        case "close-overlay":
+          setSidebarOpen(false);
+          break;
+
+        case "admin-activity-filter":
+          adminState.group = action.dataset.filter || "all";
+          adminState.shown = ADMIN_ACTIVITY_PAGE_SIZE;
+          renderAdminToolbar();
+          renderAdminResults();
+          break;
+
+        case "admin-activity-more":
+          adminState.shown += ADMIN_ACTIVITY_PAGE_SIZE;
+          renderAdminResults();
+          break;
+
+        case "admin-activity-reset":
+          adminState = { ...ADMIN_ACTIVITY_DEFAULT_STATE };
+          renderAdminToolbar();
+          renderAdminResults();
+          break;
+      }
+    }
+
+    function handleSubmit(event) {
+      const form = event.target.closest('[data-form="confirmation"]');
+      if (!form || !root.contains(form)) return;
+
+      event.preventDefault();
+      confirmModalAction();
+    }
+
+    function handleKeydown(event) {
+      if (event.key === "Escape" && modalAction) {
+        closeModal();
+      }
+    }
+
+    function renderApplication() {
+      root.innerHTML = `
+        <div class="app-shell">
+          ${renderSidebar({
+            role,
+            page: "settings",
+            open: sidebarOpen
+          })}
+
+          <div class="app-main">
+            ${renderHeader({ role })}
+
+            <main>
+              <div class="page-title">
+                <div>
+                  <h1>Pengaturan</h1>
+                  <p>Atur notifikasi dan keamanan akun.</p>
+                </div>
+              </div>
+
+              <div class="settings-layout">
+                <nav
+                  class="settings-nav"
+                  aria-label="Navigasi pengaturan"
+                  role="tablist"
+                >
+                  <button
+                    type="button"
+                    class="active"
+                    data-settings-tab="0"
+                    role="tab"
+                    aria-selected="true"
+                  >
+                    Notifikasi ${icon("chevron", 15)}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-settings-tab="1"
+                    role="tab"
+                    aria-selected="false"
+                  >
+                    Privasi &amp; keamanan ${icon("chevron", 15)}
+                  </button>
+
+                  ${isSuperAdmin ? `
+                    <button
+                      type="button"
+                      data-settings-tab="${ACTIVITY_TAB}"
+                      role="tab"
+                      aria-selected="false"
+                    >
+                      Aktivitas Admin ${icon("chevron", 15)}
+                    </button>
+                  ` : ""}
+                </nav>
+
+                <section
+                  class="panel settings-card"
+                  role="tabpanel"
+                ></section>
+              </div>
+            </main>
+          </div>
+
+          <div
+            class="side-overlay"
+            data-action="close-overlay"
+            aria-hidden="true"
+            style="display:none"
+          ></div>
+        </div>
+
+        <div id="modal-root"></div>
+        <div id="toast-root"></div>
+      `;
+
+      bindSidebar(root.querySelector(".sidebar"), {
+        setPage: navigate,
+        setOpen: setSidebarOpen,
+        onLogout: handleLogout
+      });
+
+      root.querySelector(".side-overlay")?.addEventListener(
+        "click",
+        () => setSidebarOpen(false)
+      );
+
+      removeHeaderEvents = bindHeader(
+        root.querySelector(".app-header"),
+        {
+          role,
+          onMenu: () => setSidebarOpen(true),
+          onNavigate: navigate
+        }
+      );
+
+      renderSettingsPanel();
+    }
+
+    root.addEventListener("click", handleClick);
+    root.addEventListener("submit", handleSubmit);
+    root.addEventListener("input", handleAdminInput);
+    root.addEventListener("change", handleAdminChange);
+    window.addEventListener("keydown", handleKeydown);
+
+    const requestedPage = pageFromHash();
+
+    // Tautan lama ke halaman Aktivitas Admin membuka tab-nya di Pengaturan
+    if (
+      isSuperAdmin &&
+      (
+        requestedPage === "activity" ||
+        new URLSearchParams(window.location.search).get("tab") === "activity"
+      )
+    ) {
+      activeTab = ACTIVITY_TAB;
+      window.history.replaceState(null, "", "#app/settings");
+      loadPreferences().then(renderApplication);
+    } else if (requestedPage && requestedPage !== "settings") {
+      if (!navigate(requestedPage)) {
+        window.history.replaceState(null, "", "#app/settings");
+        loadPreferences().then(renderApplication);
+      }
+    } else {
+      if (!requestedPage) {
+        window.history.replaceState(null, "", "#app/settings");
+      }
+
+      loadPreferences().then(renderApplication);
+    }
+
+    window.addEventListener("pagehide", () => {
+      removeHeaderEvents();
+      unmountSelects();
+      window.removeEventListener("keydown", handleKeydown);
+
+      if (toastTimer) {
+        window.clearTimeout(toastTimer);
+      }
+    }, { once: true });
+  </script>
+</body>
+</html>

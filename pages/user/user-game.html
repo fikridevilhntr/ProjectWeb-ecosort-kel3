@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#166534">
+
+  <meta
+    name="description"
+    content="Mini game Pilah Cepat: latih kemampuan memilah sampah bersama EcoSort."
+  >
+
+  <title>Pilah Cepat | EcoSort</title>
+
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="../../assets/icon/favicon.svg?v=2"
+  >
+
+  <link rel="stylesheet" href="../../css/style.css">
+</head>
+
+<body>
+
+  <div id="app-root"></div>
+
+  <noscript>
+    <p>Aktifkan JavaScript untuk menggunakan EcoSort.</p>
+  </noscript>
+
+  <script type="module">
+    import { showToast as showSharedToast, confirmLogout } from "../../js/components/feedback.js";
+
+    import {
+      getActiveSession,
+      logout
+    } from "../../js/core/auth.js?v=20261117-identity-refresh-2";
+
+    import {
+      allowedPagesForRole,
+      pageFromHash
+    } from "../../js/core/router.js";
+
+    import {
+      renderSidebar,
+      bindSidebar,
+      renderHeader,
+      bindHeader
+    } from "../../js/core/layout.js?v=20261117-identity-refresh-2";
+
+    import { icon } from "../../js/core/icons.js";
+
+    import { mountGame } from "../../js/modules/game.js";
+
+    import { getGameStats } from "../../js/modules/game-data.js";
+
+
+    /* =========================================
+       SESSION VALIDATION
+    ========================================= */
+
+    let session = null;
+
+    try {
+      const response = await fetch(
+        "../../api/auth/check-session.php",
+        {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            "Accept": "application/json"
+          }
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.ok && data.success && data.user) {
+        session = data.user;
+      }
+    } catch (error) {
+      console.error("ECOSORT: Gagal memeriksa PHP Session.", error);
+    }
+
+    const roleHome = {
+      "User": "./user-dashboard.html",
+      "Sub Admin": "../subadmin/subadmin-dashboard.html",
+      "Super Admin": "../superadmin/superadmin-dashboard.html"
+    };
+
+    if (!session) {
+
+      window.location.replace("../../login.html");
+
+      throw new Error("ECOSORT: Session tidak ditemukan.");
+
+    }
+
+    if (session.role !== "User") {
+
+      window.location.replace(
+        roleHome[session.role] || "../../login.html"
+      );
+
+      throw new Error("ECOSORT: Role tidak sesuai.");
+
+    }
+
+    const root = document.getElementById("app-root");
+
+    if (!root) {
+      throw new Error("ECOSORT: App root tidak ditemukan.");
+    }
+
+
+    /* =========================================
+       NAVIGATION
+    ========================================= */
+
+    const PAGE_ROUTES = {
+      dashboard: "./user-dashboard.html",
+      classify: "./user-classification.html",
+      history: "./user-history.html",
+      map: "../map.html",
+      game: "./user-game.html",
+      profile: "./user-profile.html",
+      settings: "../settings.html"
+    };
+
+    const allowedPages = allowedPagesForRole("User");
+
+    let sidebarOpen = false;
+    let removeHeaderEvents = () => {};
+    let destroyGame = () => {};
+
+    function navigate(page) {
+
+      if (!allowedPages.has(page)) return false;
+
+      const destination = PAGE_ROUTES[page];
+
+      if (!destination) return false;
+
+      const target = new URL(destination, window.location.href);
+
+      target.hash = `app/${page}`;
+
+      window.location.assign(target.href);
+
+      return true;
+
+    }
+
+
+    /* =========================================
+       LOGOUT
+    ========================================= */
+
+    async function handleLogout() {
+
+      const confirmed = await confirmLogout();
+
+      if (!confirmed) return;
+
+      if (logout()) {
+        window.location.assign("../landing.html");
+      } else {
+        showSharedToast("Gagal keluar dari akun.", "error");
+      }
+
+    }
+
+
+    /* =========================================
+       RENDER
+    ========================================= */
+
+    function renderApplication() {
+
+      const stats = getGameStats(session.email);
+
+      root.innerHTML = `
+
+        <div class="app-shell">
+
+          ${renderSidebar({
+            role: "User",
+            page: "game",
+            open: sidebarOpen
+          })}
+
+          <div class="app-main">
+
+            ${renderHeader({ role: "User" })}
+
+            <main class="game-main">
+
+              <div class="game-wrap">
+
+                <div class="game-hero">
+
+                  <div>
+
+                    <span class="kicker">MINI GAME</span>
+
+                    <h1>Pilah Cepat</h1>
+
+                    <p>
+                      Uji kecepatan dan ketepatanmu memilah sampah. Setiap
+                      jawaban dilengkapi alasan singkat, jadi sambil bermain
+                      kamu ikut belajar.
+                    </p>
+
+                  </div>
+
+                  <div class="game-record">
+                    <small>REKOR TERBAIK</small>
+                    <b data-record>${stats.best.toLocaleString("id-ID")}</b>
+                  </div>
+
+                </div>
+
+                <div id="game-host"></div>
+
+              </div>
+
+            </main>
+
+          </div>
+
+          <div
+            class="side-overlay"
+            data-action="close-overlay"
+            style="display:none"
+          ></div>
+
+        </div>
+
+        <div id="toast-root"></div>
+
+      `;
+
+
+      /* ----- sidebar ----- */
+
+      const sidebar = root.querySelector(".sidebar");
+      const overlay = root.querySelector(".side-overlay");
+
+      function setSidebarOpen(open) {
+
+        sidebarOpen = Boolean(open);
+
+        sidebar.classList.toggle("sidebar-open", sidebarOpen);
+
+        overlay.style.display = sidebarOpen ? "block" : "none";
+
+      }
+
+      bindSidebar(sidebar, {
+        setPage: navigate,
+        setOpen: setSidebarOpen,
+        onLogout: handleLogout
+      });
+
+      overlay.addEventListener("click", () => setSidebarOpen(false));
+
+
+      /* ----- header ----- */
+
+      const header = root.querySelector(".app-header");
+
+      removeHeaderEvents = bindHeader(header, {
+        role: "User",
+        onMenu: () => setSidebarOpen(true),
+        onNavigate: navigate
+      });
+
+
+      /* ----- game ----- */
+
+      destroyGame = mountGame(
+        root.querySelector("#game-host"),
+        {
+          email: session.email,
+          onNavigate: navigate,
+          onResult: (stats, result) => {
+            const record = root.querySelector("[data-record]");
+
+            if (record) {
+              record.textContent = stats.best.toLocaleString("id-ID");
+            }
+
+            fetch("../../api/activity.php", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+              },
+              body: JSON.stringify({
+                type: "game",
+                score: result.score,
+                correct: result.correct
+              })
+            }).then(async response => {
+              const data = await response.json();
+              if (!response.ok || !data.success) {
+                throw new Error(data.message || "Aktivitas permainan gagal dicatat.");
+              }
+            }).catch(error => {
+              console.error("ECOSORT: Aktivitas mini game gagal dicatat.", error);
+            });
+          }
+        }
+      );
+
+    }
+
+
+    /* =========================================
+       INITIALIZATION
+    ========================================= */
+
+    const requestedPage = pageFromHash();
+
+    if (requestedPage && requestedPage !== "game") {
+
+      navigate(requestedPage);
+
+    } else {
+
+      if (!requestedPage) {
+        window.history.replaceState(null, "", "#app/game");
+      }
+
+      renderApplication();
+
+    }
+
+    window.addEventListener(
+      "pagehide",
+      () => {
+        removeHeaderEvents();
+        destroyGame();
+      },
+      { once: true }
+    );
+
+  </script>
+
+</body>
+</html>
